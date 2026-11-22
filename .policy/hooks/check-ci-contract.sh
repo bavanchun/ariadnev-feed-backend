@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
 # Check one workflow file against the CI contract.
 # Usage: check-ci-contract.sh <workflow-file> <repo-kind>
-#   repo-kind is one of the kinds listed in .policy/ci-required-jobs.txt.
+#        check-ci-contract.sh <workflow-file> --repo <owner/name>
+#   repo-kind is one of the kinds listed in .policy/ci-required-jobs.txt. With --repo the kind is
+#   read from .policy/repos.txt, so a caller cannot choose a weaker kind for itself.
 # Needs yq (mikefarah, v4). Exit 0 = contract met, 1 = violations printed, 2 = bad usage.
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: check-ci-contract.sh <workflow-file> <repo-kind>" >&2
-  exit 2
-fi
-workflow=$1
-kind=$2
+usage="usage: check-ci-contract.sh <workflow-file> (<repo-kind> | --repo <owner/name>)"
 policy_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 jobs_list="$policy_dir/ci-required-jobs.txt"
+
+if [ "$#" -eq 3 ] && [ "$2" = "--repo" ]; then
+  workflow=$1
+  kind=$(awk -v repo="$3" '$1 == repo { print $3 }' "$policy_dir/repos.txt")
+  [ -n "$kind" ] || { echo "repository '$3' is not listed in $policy_dir/repos.txt" >&2; exit 2; }
+elif [ "$#" -eq 2 ]; then
+  workflow=$1
+  kind=$2
+else
+  echo "$usage" >&2
+  exit 2
+fi
 
 [ -f "$workflow" ] || { echo "workflow file not found: $workflow" >&2; exit 2; }
 command -v yq >/dev/null || { echo "yq is required" >&2; exit 2; }
@@ -36,6 +45,21 @@ for event in pull_request push; do
     violation "on.${event} must not use a paths or paths-ignore filter"
   fi
 done
+# A types list on pull_request must keep the three events that carry new commits and reopened work.
+if [ "$(yq '.on.pull_request | has("types")' "$workflow" 2>/dev/null)" = "true" ]; then
+  for type in opened synchronize reopened; do
+    yq -e ".on.pull_request.types[] | select(. == \"${type}\")" "$workflow" >/dev/null 2>&1 ||
+      violation "on.pull_request.types must include ${type}"
+  done
+fi
+
+# A failure must always fail the run: no continue-on-error anywhere, no default shell that hides one.
+if [ "$(yq '[.. | select(tag == "!!map") | select(has("continue-on-error"))] | length' "$workflow")" != 0 ]; then
+  violation "continue-on-error is not allowed anywhere in the workflow"
+fi
+if [ "$(yq '[.defaults.run.shell, .jobs.required.defaults.run.shell] | map(select(. != null)) | length' "$workflow")" != 0 ]; then
+  violation "defaults.run.shell is not allowed on the workflow or on the 'required' job"
+fi
 
 # Every job listed for this repo kind exists.
 for job in $required_jobs; do
@@ -68,10 +92,36 @@ if [ "$(yq '.jobs | has("required")' "$workflow")" = "true" ]; then
     violation "job 'required' needs [$(echo "$needs" | paste -sd, -)] but the other jobs are [$(echo "$others" | paste -sd, -)]"
   fi
 
-  steps=$(yq -o=json -I=0 '.jobs.required.steps // []' "$workflow")
-  if ! { printf '%s' "$steps" | grep -Fq 'needs.*.result' || printf '%s' "$steps" | grep -Fq 'toJSON(needs'; } ||
-    ! printf '%s' "$steps" | grep -Fq 'success'; then
-    violation "job 'required' needs a step that fails unless every needs result is success"
+  # The gate is one step, in one of two accepted forms, reading the needs results through an env var:
+  #   echo "$VAR" | jq -e 'all(. == "success")'
+  #   printf '%s\n' "$VAR" | jq -e 'all(. == "success")'
+  # with VAR set to ${{ toJSON(needs.*.result) }}. The step has only name, env and run keys and VAR is
+  # its only env entry, so it has no condition, no shell override, no continue-on-error and no changed PATH.
+  read -r gate_form_echo <<'PATTERN'
+^echo "\$([A-Za-z_][A-Za-z0-9_]*)" \| jq -e 'all\(\. == "success"\)'$
+PATTERN
+  read -r gate_form_printf <<'PATTERN'
+^printf '%s\\n' "\$([A-Za-z_][A-Za-z0-9_]*)" \| jq -e 'all\(\. == "success"\)'$
+PATTERN
+  read -r gate_env_value <<'VALUE'
+${{ toJSON(needs.*.result) }}
+VALUE
+  gate_ok=false
+  if [ "$(yq '.jobs.required.steps | length' "$workflow")" = 1 ] &&
+    [ "$(yq '.jobs.required.steps[0] | keys | map(select(. != "name" and . != "env" and . != "run")) | length' "$workflow")" = 0 ] &&
+    [ "$(yq '.jobs.required.steps[0].env | keys | length' "$workflow")" = 1 ]; then
+    gate_run=$(yq -r '.jobs.required.steps[0].run // ""' "$workflow")
+    gate_var=''
+    if [[ $gate_run =~ $gate_form_echo ]] || [[ $gate_run =~ $gate_form_printf ]]; then
+      gate_var=${BASH_REMATCH[1]}
+    fi
+    if [ -n "$gate_var" ] &&
+      [ "$(yq -r ".jobs.required.steps[0].env.${gate_var} // \"\"" "$workflow")" = "$gate_env_value" ]; then
+      gate_ok=true
+    fi
+  fi
+  if [ "$gate_ok" = false ]; then
+    violation "job 'required' must have exactly one step that runs: echo \"\$VAR\" | jq -e 'all(. == \"success\")' with VAR set to \${{ toJSON(needs.*.result) }}"
   fi
 fi
 
