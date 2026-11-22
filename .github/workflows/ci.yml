@@ -16,7 +16,7 @@ jobs:
   policy:
     permissions:
       contents: read
-    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@6f511368a76aeb94835ee31075744095865f4101
+    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@a1d9e274cd1306791929905dc66aeb912b521cc6
     with:
       repo-kind: dotnet
 

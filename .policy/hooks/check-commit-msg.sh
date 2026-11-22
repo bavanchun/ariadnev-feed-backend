@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 # Check a commit message or pull request title against the commit rules.
-# Usage: check-commit-msg.sh <message-file | message text>   (or the message on stdin)
+# Usage: check-commit-msg.sh [--allow-git-merge] [<message-file | message text>]   (or the message on stdin)
 # A file argument is what the commit-msg git hook passes. Exit 0 = accepted, 1 = rejected.
+# --allow-git-merge is for the commit-msg hook only: a subject that git itself writes when it merges
+# a branch ("Merge branch 'main' into develop") skips the Conventional Commits format check.
+# Every other check still runs on the whole message. Pull request titles and CI never pass the flag.
 set -euo pipefail
+
+allow_git_merge=false
+if [ "${1:-}" = "--allow-git-merge" ]; then
+  allow_git_merge=true
+  shift
+fi
 
 if [ "$#" -ge 1 ]; then
   if [ -f "$1" ]; then
@@ -23,18 +32,22 @@ fail() {
 message=$(printf '%s\n' "$message" | grep -v '^#' || true)
 subject=$(printf '%s\n' "$message" | sed -n '1p')
 
-# Messages git writes itself.
-case "$subject" in
-  "Merge "* | "Revert \""*) exit 0 ;;
-esac
+# The subject git writes for a merge, with the optional "of <url>" and "into <branch>" parts.
+git_merge_subject="^Merge (remote-tracking )?branch '[^']+'( of [^ ]+)?( into [^ ]+)?$"
+git_generated=false
+if [ "$allow_git_merge" = true ] && printf '%s\n' "$subject" | grep -Eq "$git_merge_subject"; then
+  git_generated=true
+fi
 
 types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
 pattern="^(${types})(\\([a-z0-9][a-z0-9._/-]*\\))?!?: .+"
-if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
-  fail CORE-03 "subject must look like 'type(scope): summary' with type one of ${types//|/, }"
-fi
-if [ "${#subject}" -gt 100 ]; then
-  fail CORE-03 "subject is longer than 100 characters"
+if [ "$git_generated" = false ]; then
+  if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
+    fail CORE-03 "subject must look like 'type(scope): summary' with type one of ${types//|/, }"
+  fi
+  if [ "${#subject}" -gt 100 ]; then
+    fail CORE-03 "subject is longer than 100 characters"
+  fi
 fi
 
 # No attribution to AI tools. A plain mention of a provider name is allowed.
