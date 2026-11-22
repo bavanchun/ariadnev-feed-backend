@@ -567,7 +567,10 @@
         }
       },
       "ariadnevfeed.domain": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "AriadnevFeed.Contracts": "[1.0.0, )"
+        }
       },
       "ariadnevfeed.infrastructure": {
         "type": "Project",
