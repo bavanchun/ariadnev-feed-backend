@@ -1,2 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\AriadnevFeed.Infrastructure\AriadnevFeed.Infrastructure.csproj" />
+  </ItemGroup>
 </Project>
