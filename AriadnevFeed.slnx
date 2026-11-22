@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AriadnevFeed.Domain/AriadnevFeed.Domain.csproj" />
+    <Project Path="src/AriadnevFeed.Application/AriadnevFeed.Application.csproj" />
+    <Project Path="src/AriadnevFeed.Infrastructure/AriadnevFeed.Infrastructure.csproj" />
+    <Project Path="src/AriadnevFeed.Contracts/AriadnevFeed.Contracts.csproj" />
+    <Project Path="src/AriadnevFeed.ServiceDefaults/AriadnevFeed.ServiceDefaults.csproj" />
+    <Project Path="src/AriadnevFeed.Api/AriadnevFeed.Api.csproj" />
+    <Project Path="src/AriadnevFeed.Ingestion/AriadnevFeed.Ingestion.csproj" />
+    <Project Path="src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AriadnevFeed.Domain.Tests/AriadnevFeed.Domain.Tests.csproj" />
+    <Project Path="tests/AriadnevFeed.Application.Tests/AriadnevFeed.Application.Tests.csproj" />
+    <Project Path="tests/AriadnevFeed.Api.IntegrationTests/AriadnevFeed.Api.IntegrationTests.csproj" />
+    <Project Path="tests/AriadnevFeed.Ingestion.IntegrationTests/AriadnevFeed.Ingestion.IntegrationTests.csproj" />
+    <Project Path="tests/AriadnevFeed.ArchitectureTests/AriadnevFeed.ArchitectureTests.csproj" />
+    <Project Path="tests/AriadnevFeed.Api.ContractTests/AriadnevFeed.Api.ContractTests.csproj" />
+  </Folder>
+</Solution>

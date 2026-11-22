@@ -1,0 +1,17 @@
+# SPDX identifiers (or common names) denied in both tiers: commercial, source-available and
+# non-commercial-only licences.
+BUSL-1.1
+SSPL-1.0
+RSAL
+RSALv2
+SSAL
+SSALv1
+Elastic-2.0
+Commons-Clause
+PolyForm-Noncommercial-1.0.0
+PolyForm-Small-Business-1.0.0
+CC-BY-NC-3.0
+CC-BY-NC-4.0
+CC-BY-NC-SA-4.0
+Commercial
+Proprietary
