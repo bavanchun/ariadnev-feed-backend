@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "AriadnevFeed API",
-    "description": "Hypermedia API for AriadnevFeed.",
+    "description": "Hypermedia API for AriadnevFeed, edited by hand.",
     "contact": {
       "name": "AriadnevFeed maintainers"
     },
