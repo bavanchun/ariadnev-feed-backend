@@ -1,0 +1,6 @@
+# <repo kind> <job name> [<job name> ...]
+# Every job listed for a kind must exist in the repo's ci.yml. The `required` job gathers the others.
+dotnet policy build integration contract licences required
+node policy verify contract e2e licences required
+opentofu policy verify required
+workspace policy docs scripts required

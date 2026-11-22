@@ -1,0 +1,5 @@
+# <GitHub name> <local directory relative to the workspace root> <repo kind>
+bavanchun/ariadnev-feed . workspace
+bavanchun/ariadnev-feed-backend backend dotnet
+bavanchun/ariadnev-feed-frontend frontend node
+bavanchun/ariadnev-feed-infra infra opentofu

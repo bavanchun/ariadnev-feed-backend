@@ -1,0 +1,127 @@
+name: Backend CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions: {}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  policy:
+    permissions:
+      contents: read
+    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@6f511368a76aeb94835ee31075744095865f4101
+    with:
+      repo-kind: dotnet
+
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.404'
+      - run: dotnet restore AriadnevFeed.slnx --locked-mode
+      - run: dotnet build AriadnevFeed.slnx --no-restore -warnaserror
+      - run: dotnet format AriadnevFeed.slnx --no-restore --verify-no-changes
+      - name: Check the database model matches its migrations
+        run: |
+          dotnet tool install dotnet-ef --version 10.0.15 --tool-path "$RUNNER_TEMP/ef"
+          "$RUNNER_TEMP/ef/dotnet-ef" migrations has-pending-model-changes --project src/AriadnevFeed.Infrastructure --no-build
+      - name: Run unit and architecture tests
+        run: |
+          dotnet test --project tests/AriadnevFeed.Domain.Tests --no-build --no-restore
+          dotnet test --project tests/AriadnevFeed.Application.Tests --no-build --no-restore
+          dotnet test --project tests/AriadnevFeed.ArchitectureTests --no-build --no-restore
+
+  integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.404'
+      - run: dotnet restore AriadnevFeed.slnx --locked-mode
+      - run: dotnet test --project tests/AriadnevFeed.Api.IntegrationTests --no-restore
+      - run: dotnet test --project tests/AriadnevFeed.Ingestion.IntegrationTests --no-restore
+
+  contract:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.404'
+      - name: Install oasdiff
+        run: |
+          archive="$RUNNER_TEMP/oasdiff_1.39.0_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            https://github.com/oasdiff/oasdiff/releases/download/v1.39.0/oasdiff_1.39.0_linux_amd64.tar.gz
+          echo "71a85930728f367a2086077b7ae1411319421549d18473a3e8258b6451520433  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/oasdiff"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/oasdiff" oasdiff
+          echo "$RUNNER_TEMP/oasdiff" >> "$GITHUB_PATH"
+      - run: dotnet restore AriadnevFeed.slnx --locked-mode
+      - run: dotnet build tests/AriadnevFeed.Api.ContractTests --no-restore -warnaserror
+      - run: git diff --exit-code -- api/openapi/v1.json
+      - run: dotnet test --project tests/AriadnevFeed.Api.ContractTests --no-build --no-restore
+      - name: Compare with the target branch contract
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          baseline=.policy/contracts/openapi-seed-v1.json
+          if [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$BASE_SHA:api/openapi/v1.json" 2>/dev/null; then
+            baseline="$RUNNER_TEMP/base-openapi.json"
+            git show "$BASE_SHA:api/openapi/v1.json" > "$baseline"
+          fi
+          oasdiff breaking "$baseline" api/openapi/v1.json --fail-on ERR
+      - name: Lint the generated OpenAPI document
+        run: |
+          docker run --rm -v "$PWD:/work:ro" -w /work \
+            stoplight/spectral:6.17.1@sha256:3b05e6cd9d43375c454cc0c022e91b3285851043b05c3e738342ea3f84cde76d \
+            lint api/openapi/v1.json
+
+  licences:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '10.0.404'
+      - run: dotnet restore AriadnevFeed.slnx --locked-mode
+      - run: bash tools/check-packages.sh
+      - run: bash tools/check-licences.sh
+
+  required:
+    if: always()
+    needs: [policy, build, integration, contract, licences]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: echo "$RESULTS" | jq -e 'all(. == "success")'

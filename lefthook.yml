@@ -1,0 +1,8 @@
+extends:
+  - .policy/lefthook-base.yml
+
+pre-commit:
+  commands:
+    dotnet-format:
+      glob: "**/*.cs"
+      run: dotnet format AriadnevFeed.slnx --no-restore --verify-no-changes --include {staged_files}

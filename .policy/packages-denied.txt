@@ -1,0 +1,30 @@
+# Package names refused at every version, even when an old release has a permissive licence.
+# Matching is case-insensitive. A trailing wildcard (dot-star or slash-star) matches the package
+# and every package that starts with that prefix.
+[nuget]
+MediatR
+MediatR.*
+MassTransit
+MassTransit.*
+AutoMapper
+AutoMapper.*
+FluentAssertions
+FluentAssertions.*
+SonarAnalyzer.CSharp
+Duende.*
+Syncfusion.*
+Telerik.*
+DevExpress.*
+[npm]
+ag-grid-enterprise
+@ag-grid-enterprise/*
+@mui/x-data-grid-pro
+@mui/x-data-grid-premium
+@mui/x-date-pickers-pro
+@mui/x-date-pickers-premium
+@mui/x-charts-pro
+@mui/x-tree-view-pro
+@syncfusion/*
+@progress/kendo-*
+devextreme
+highcharts

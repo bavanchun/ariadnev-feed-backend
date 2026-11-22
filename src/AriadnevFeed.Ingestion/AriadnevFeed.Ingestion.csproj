@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../AriadnevFeed.Application/AriadnevFeed.Application.csproj" />
+    <ProjectReference Include="../AriadnevFeed.Infrastructure/AriadnevFeed.Infrastructure.csproj" />
+    <ProjectReference Include="../AriadnevFeed.Contracts/AriadnevFeed.Contracts.csproj" />
+    <ProjectReference Include="../AriadnevFeed.ServiceDefaults/AriadnevFeed.ServiceDefaults.csproj" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="Grpc.AspNetCore.HealthChecks" />
+  </ItemGroup>
+</Project>
