@@ -31,6 +31,7 @@ public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> option
             table.Property(row => row.TraceParent).HasColumnName("trace_parent");
             table.Property(row => row.TraceState).HasColumnName("trace_state");
             table.HasIndex(row => new { row.CreatedAt, row.Id }).HasFilter("published_at IS NULL AND parked_at IS NULL");
+            table.HasIndex(row => row.ParkedAt).HasFilter("parked_at IS NOT NULL");
         });
         modelBuilder.Entity<InboxMessage>(table =>
         {

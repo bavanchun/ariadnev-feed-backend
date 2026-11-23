@@ -1,12 +1,18 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using AriadnevFeed.Infrastructure.Platform;
 using AriadnevFeed.Tests.Support;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -164,6 +170,114 @@ public sealed class ApiHealthTests(PlatformContainers platform) : IClassFixture<
 
         Assert.Equal(1, connectionsAfter);
         Assert.Equal(createdBefore, createdAfter);
+    }
+
+    [Fact]
+    public async Task ManagementPortWithoutPublicListenerFailsFastAtStartup()
+    {
+        var managementPort = AllocateLoopbackPort();
+        var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
+        {
+            ["ManagementPort"] = managementPort.ToString(CultureInfo.InvariantCulture),
+            ["urls"] = string.Empty,
+            ["http_ports"] = string.Empty,
+            ["https_ports"] = string.Empty,
+        };
+
+        await using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
+            host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings)));
+
+        var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains("ManagementPort", error.Message, StringComparison.Ordinal);
+        Assert.Contains("urls", error.Message, StringComparison.Ordinal);
+        Assert.Contains("ASPNETCORE_URLS", error.Message, StringComparison.Ordinal);
+        Assert.Contains("http_ports", error.Message, StringComparison.Ordinal);
+        Assert.Contains("https_ports", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ManagementPortWithHttpsPortsPreservesPublicHttpsListener()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var httpsPort = AllocateLoopbackPort();
+        var managementPort = AllocateLoopbackPort();
+        using var serverCert = CreateEphemeralLoopbackCertificate();
+
+        var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
+        {
+            ["ManagementPort"] = managementPort.ToString(CultureInfo.InvariantCulture),
+            ["urls"] = string.Empty,
+            ["http_ports"] = string.Empty,
+            ["https_ports"] = httpsPort.ToString(CultureInfo.InvariantCulture),
+        };
+
+        await using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
+        {
+            host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+            host.ConfigureServices(services =>
+                services.Configure<KestrelServerOptions>(kestrel =>
+                    kestrel.ConfigureHttpsDefaults(https => https.ServerCertificate = serverCert)));
+        });
+        factory.UseKestrel();
+        factory.StartServer();
+
+        var addresses = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
+        Assert.NotNull(addresses);
+        Assert.Contains(addresses, address =>
+            address.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+            address.EndsWith(string.Create(CultureInfo.InvariantCulture, $":{httpsPort}"), StringComparison.Ordinal));
+        Assert.Contains(addresses, address =>
+            string.Equals(address, string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{managementPort}"), StringComparison.OrdinalIgnoreCase));
+
+        using var handler = CreateTrustedHttpsHandler(serverCert);
+        using var httpsClient = new HttpClient(handler);
+        using var httpClient = new HttpClient();
+
+        var publicHttpsBase = string.Create(CultureInfo.InvariantCulture, $"https://127.0.0.1:{httpsPort}");
+        var managementBase = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{managementPort}");
+
+        await AssertLivenessHealthyAsync(httpsClient, $"{publicHttpsBase}/v1/health", token);
+
+        using (var publicReady = await httpsClient.GetAsync(new Uri($"{publicHttpsBase}/v1/health/ready"), token))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, publicReady.StatusCode);
+        }
+
+        using (var managementReady = await httpClient.GetAsync(new Uri($"{managementBase}/v1/health/ready"), token))
+        {
+            Assert.Equal(HttpStatusCode.OK, managementReady.StatusCode);
+        }
+    }
+
+    private static SocketsHttpHandler CreateTrustedHttpsHandler(X509Certificate2 trustedCertificate)
+    {
+        var policy = new X509ChainPolicy
+        {
+            RevocationMode = X509RevocationMode.NoCheck,
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+        };
+        policy.CustomTrustStore.Add(trustedCertificate);
+        return new SocketsHttpHandler
+        {
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                CertificateChainPolicy = policy,
+            },
+        };
+    }
+
+    private static X509Certificate2 CreateEphemeralLoopbackCertificate()
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: false, pathLengthConstraint: 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment | X509KeyUsageFlags.KeyCertSign, critical: true));
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddIpAddress(IPAddress.Loopback);
+        san.AddDnsName("localhost");
+        request.CertificateExtensions.Add(san.Build());
+        using var ephemeral = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), password: null);
     }
 
     private static WebApplicationFactory<ApiHost> CreateKestrelFactory(

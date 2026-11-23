@@ -50,6 +50,73 @@ public sealed class HalResultsTests
     }
 
     [Fact]
+    public async Task IdenticalBodiesAcrossRepresentationsProduceDistinctStrongETagsAndDoNotCrossMatch()
+    {
+        var resource = new Resource(new RootLinks(new Link("/v1")));
+
+        var formsContext = CreateHttpContext(HalNegotiation.HalForms);
+        await HalResults.Ok(formsContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(formsContext);
+
+        var halContext = CreateHttpContext(HalNegotiation.Hal);
+        await HalResults.Ok(halContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(halContext);
+
+        var formsBody = ReadBodyString(formsContext);
+        var halBody = ReadBodyString(halContext);
+        var formsETag = formsContext.Response.Headers.ETag.ToString();
+        var halETag = halContext.Response.Headers.ETag.ToString();
+
+        Assert.Equal(formsBody, halBody);
+        Assert.StartsWith("\"", formsETag, StringComparison.Ordinal);
+        Assert.EndsWith("\"", formsETag, StringComparison.Ordinal);
+        Assert.StartsWith("\"", halETag, StringComparison.Ordinal);
+        Assert.EndsWith("\"", halETag, StringComparison.Ordinal);
+        Assert.NotEqual(formsETag, halETag, StringComparer.Ordinal);
+
+        var crossHalContext = CreateHttpContext(HalNegotiation.Hal);
+        crossHalContext.Request.Headers.IfNoneMatch = formsETag;
+        await HalResults.Ok(crossHalContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(crossHalContext);
+        Assert.Equal(StatusCodes.Status200OK, crossHalContext.Response.StatusCode);
+        Assert.Equal(halETag, crossHalContext.Response.Headers.ETag.ToString());
+        Assert.True(crossHalContext.Response.Body.Length > 0);
+
+        var crossFormsContext = CreateHttpContext(HalNegotiation.HalForms);
+        crossFormsContext.Request.Headers.IfNoneMatch = halETag;
+        await HalResults.Ok(crossFormsContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(crossFormsContext);
+        Assert.Equal(StatusCodes.Status200OK, crossFormsContext.Response.StatusCode);
+        Assert.Equal(formsETag, crossFormsContext.Response.Headers.ETag.ToString());
+        Assert.True(crossFormsContext.Response.Body.Length > 0);
+
+        var matchingHalContext = CreateHttpContext(HalNegotiation.Hal);
+        matchingHalContext.Request.Headers.IfNoneMatch = halETag;
+        await HalResults.Ok(matchingHalContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(matchingHalContext);
+        Assert.Equal(StatusCodes.Status304NotModified, matchingHalContext.Response.StatusCode);
+        Assert.Equal(0, matchingHalContext.Response.Body.Length);
+        Assert.Equal(halETag, matchingHalContext.Response.Headers.ETag.ToString());
+
+        var matchingFormsContext = CreateHttpContext(HalNegotiation.HalForms);
+        matchingFormsContext.Request.Headers.IfNoneMatch = formsETag;
+        await HalResults.Ok(matchingFormsContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(matchingFormsContext);
+        Assert.Equal(StatusCodes.Status304NotModified, matchingFormsContext.Response.StatusCode);
+        Assert.Equal(0, matchingFormsContext.Response.Body.Length);
+        Assert.Equal(formsETag, matchingFormsContext.Response.Headers.ETag.ToString());
+    }
+
+    [Fact]
+    public async Task AcceptApplicationJsonReturnsHalFormsRepresentation()
+    {
+        var resource = CreateSampleResource();
+        var context = CreateHttpContext("application/json");
+
+        await HalResults.Ok(context, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(context);
+
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        Assert.Equal(HalNegotiation.HalForms, context.Response.ContentType);
+        Assert.Equal(HeaderNames.Accept, context.Response.Headers.Vary.ToString());
+        using var document = ParseBody(context);
+        Assert.True(document.RootElement.TryGetProperty("_templates", out _));
+    }
+
+    [Fact]
     public async Task ETagIsStrongQuotedAndStableForEqualBodies()
     {
         var first = CreateSampleResource();
@@ -129,6 +196,7 @@ public sealed class HalResultsTests
     [Theory]
     [InlineData(null, HalNegotiation.HalForms, true)]
     [InlineData("*/*", HalNegotiation.HalForms, true)]
+    [InlineData("application/json", HalNegotiation.HalForms, true)]
     [InlineData("application/hal+json;q=0.8, application/prs.hal-forms+json;q=0.8", HalNegotiation.HalForms, true)]
     [InlineData("application/hal+json;q=0.9, application/prs.hal-forms+json;q=0.5", HalNegotiation.Hal, false)]
     [InlineData("application/prs.hal-forms+json;q=0, */*;q=0.5", HalNegotiation.Hal, false)]
@@ -247,6 +315,13 @@ public sealed class HalResultsTests
     {
         context.Response.Body.Position = 0;
         return JsonDocument.Parse(context.Response.Body);
+    }
+
+    private static string ReadBodyString(HttpContext context)
+    {
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body, leaveOpen: true);
+        return reader.ReadToEnd();
     }
 
     private static SampleResource CreateSampleResource()

@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 
 namespace AriadnevFeed.Infrastructure.Platform;
 
@@ -22,6 +24,8 @@ internal sealed partial class InboxConsumer(
     ILogger<InboxConsumer> logger) : BackgroundService
 {
     private const string DeliveryAttemptHeader = "x-delivery-attempt";
+    private const string DeathHeader = "x-death";
+    private const string DeathQueueKey = "queue";
 
     private readonly Dictionary<string, IEventDelivery> _handlers = deliveries.ToDictionary(
         delivery => delivery.EventName, StringComparer.Ordinal);
@@ -112,19 +116,21 @@ internal sealed partial class InboxConsumer(
             return;
         }
 
-        var parentContext = ResolveParentContext(delivery.BasicProperties.Headers);
+        var parentContext = TraceContext.Extract(delivery.BasicProperties.Headers);
         using var processActivity = MessagingTelemetry.StartProcessActivity(id, parentContext);
 
         try
         {
             await ProcessInTransactionAsync(id, handler!, integrationEvent!, stoppingToken).ConfigureAwait(false);
-            await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, stoppingToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
             processActivity?.SetStatus(ActivityStatusCode.Error, exception.GetType().Name);
             await HandleRetryableFailureAsync(channel, retryChannel, delivery, exception, stoppingToken).ConfigureAwait(false);
+            return;
         }
+
+        await AcknowledgeAsync(channel, delivery.DeliveryTag, stoppingToken).ConfigureAwait(false);
     }
 
     private bool TryDecodeDelivery(
@@ -204,17 +210,60 @@ internal sealed partial class InboxConsumer(
         {
             await retryChannel.BasicPublishAsync(string.Empty, BrokerQueues.Retries, mandatory: true,
                 retryProperties, delivery.Body, stoppingToken).ConfigureAwait(false);
-            MessagingTelemetry.InboxRetries.Add(1);
-            LogRetryDelivery(logger, exception.GetType().Name, nextAttempt);
-            await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, stoppingToken).ConfigureAwait(false);
         }
         catch (Exception publishException) when (!stoppingToken.IsCancellationRequested)
         {
             LogRetryPublishFailure(logger, publishException.GetType().Name);
-            if (channel.IsOpen)
-            {
-                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, stoppingToken).ConfigureAwait(false);
-            }
+            await DelayBeforeRequeueAsync(channel, delivery.DeliveryTag, stoppingToken).ConfigureAwait(false);
+            return;
+        }
+
+        MessagingTelemetry.InboxRetries.Add(1);
+        LogRetryDelivery(logger, exception.GetType().Name, nextAttempt);
+        await AcknowledgeAsync(channel, delivery.DeliveryTag, stoppingToken).ConfigureAwait(false);
+    }
+
+    private async Task DelayBeforeRequeueAsync(IChannel channel, ulong deliveryTag, CancellationToken stoppingToken)
+    {
+        if (!channel.IsOpen)
+        {
+            return;
+        }
+
+        await Task.Delay(options.Value.ReconnectDelay, clock, stoppingToken).ConfigureAwait(false);
+        if (channel.IsOpen)
+        {
+            await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: true, stoppingToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task AcknowledgeAsync(IChannel channel, ulong deliveryTag, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await channel.BasicAckAsync(deliveryTag, multiple: false, stoppingToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+        {
+            LogAckFailure(logger, exception.GetType().Name);
+            await CloseChannelQuietlyAsync(channel).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task CloseChannelQuietlyAsync(IChannel channel)
+    {
+        if (!channel.IsOpen)
+        {
+            return;
+        }
+
+        try
+        {
+            await channel.AbortAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is AlreadyClosedException or OperationInterruptedException or IOException or ObjectDisposedException)
+        {
+            // Session loop will reconnect once the consume channel is closed.
         }
     }
 
@@ -223,17 +272,6 @@ internal sealed partial class InboxConsumer(
         LogRejectedDelivery(logger, failureType);
         MessagingTelemetry.InboxDeadLettered.Add(1);
         await channel.BasicNackAsync(deliveryTag, multiple: false, requeue: false, stoppingToken).ConfigureAwait(false);
-    }
-
-    private static ActivityContext ResolveParentContext(IDictionary<string, object?>? headers)
-    {
-        var extracted = TraceContext.Extract(headers);
-        if (Activity.Current is { } current && extracted != default && current.TraceId == extracted.TraceId)
-        {
-            return current.Context;
-        }
-
-        return extracted;
     }
 
     private static BasicProperties BuildRetryProperties(IReadOnlyBasicProperties original, int nextAttempt)
@@ -258,7 +296,7 @@ internal sealed partial class InboxConsumer(
 
     private static int ReadDeliveryAttempt(IDictionary<string, object?>? headers)
     {
-        if (headers is null || !headers.TryGetValue(DeliveryAttemptHeader, out var raw) || raw is null)
+        if (headers is null || IsDeadLetterReplay(headers) || !headers.TryGetValue(DeliveryAttemptHeader, out var raw) || raw is null)
         {
             return 0;
         }
@@ -278,6 +316,44 @@ internal sealed partial class InboxConsumer(
         };
     }
 
+    private static bool IsDeadLetterReplay(IDictionary<string, object?> headers)
+    {
+        if (!headers.TryGetValue(DeathHeader, out var rawDeath) || rawDeath is not IEnumerable entries)
+        {
+            return false;
+        }
+
+        foreach (var entry in entries)
+        {
+            var queueName = ReadDeathQueueName(entry);
+            if (string.Equals(queueName, BrokerQueues.DeadLetters, StringComparison.Ordinal) ||
+                string.Equals(queueName, BrokerQueues.Deliveries, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? ReadDeathQueueName(object? entry)
+    {
+        var rawQueue = entry switch
+        {
+            IDictionary<string, object?> genericDictionary when genericDictionary.TryGetValue(DeathQueueKey, out var value) => value,
+            IDictionary dictionary when dictionary.Contains(DeathQueueKey) => dictionary[DeathQueueKey],
+            _ => null,
+        };
+
+        return rawQueue switch
+        {
+            string text => text,
+            byte[] bytes => Encoding.UTF8.GetString(bytes),
+            ReadOnlyMemory<byte> memory => Encoding.UTF8.GetString(memory.Span),
+            _ => null,
+        };
+    }
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inbox consumer will reconnect after {FailureType}")]
     private static partial void LogConsumerFailure(ILogger logger, string failureType);
 
@@ -289,4 +365,7 @@ internal sealed partial class InboxConsumer(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Event retry republish failed after {FailureType}")]
     private static partial void LogRetryPublishFailure(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Event delivery acknowledgement failed after {FailureType}")]
+    private static partial void LogAckFailure(ILogger logger, string failureType);
 }

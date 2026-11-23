@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
@@ -8,6 +9,7 @@ namespace AriadnevFeed.Api.Hypermedia;
 
 public static class HalResults
 {
+    private static readonly byte[] ETagSeparator = [0];
     private static readonly JsonSerializerOptions HalFormsOptions = CreateOptions(includeTemplates: true);
     private static readonly JsonSerializerOptions HalOptions = CreateOptions(includeTemplates: false);
 
@@ -44,7 +46,7 @@ public static class HalResults
         EntityTagHeaderValue? etag = null;
         if (cachePolicy.IsPublic)
         {
-            etag = ComputeStrongETag(payload);
+            etag = ComputeStrongETag(representation.MediaType, payload);
             if (CanReturnNotModified(context.Request.Method) &&
                 MatchesIfNoneMatch(context.Request.Headers.IfNoneMatch, etag))
             {
@@ -65,10 +67,14 @@ public static class HalResults
             payload);
     }
 
-    private static EntityTagHeaderValue ComputeStrongETag(ReadOnlySpan<byte> payload)
+    private static EntityTagHeaderValue ComputeStrongETag(string mediaType, ReadOnlySpan<byte> payload)
     {
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-        SHA256.HashData(payload, hash);
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hasher.AppendData(Encoding.UTF8.GetBytes(mediaType));
+        hasher.AppendData(ETagSeparator);
+        hasher.AppendData(payload);
+        hasher.GetHashAndReset(hash);
         return new EntityTagHeaderValue($"\"{Base64Url.EncodeToString(hash)}\"", isWeak: false);
     }
 
