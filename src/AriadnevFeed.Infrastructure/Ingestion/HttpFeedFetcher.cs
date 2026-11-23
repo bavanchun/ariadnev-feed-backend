@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using AriadnevFeed.Application.Ingestion;
 using AriadnevFeed.Domain.Ingestion;
 using Microsoft.Extensions.Options;
@@ -66,6 +67,10 @@ internal sealed class HttpFeedFetcher(HttpClient httpClient, IOptions<IngestionO
             return FeedFetchResult.Failed(FetchFailureKind.HttpStatus);
         }
         catch (HttpRequestException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return FeedFetchResult.Failed(FetchFailureKind.Transport);
+        }
+        catch (SocketException) when (!cancellationToken.IsCancellationRequested)
         {
             return FeedFetchResult.Failed(FetchFailureKind.Transport);
         }

@@ -437,6 +437,24 @@ public sealed class HttpFeedFetcherIntegrationTests
     }
 
     [Fact]
+    public async Task MapsConnectionRefusedToTransportFailure()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        var feedUri = new UriBuilder(Uri.UriSchemeHttp, "127.0.0.1", port, "/feed.xml").Uri;
+        await using var provider = BuildIngestionProvider(allowPrivateAddresses: true);
+        var fetcher = provider.GetRequiredService<IFeedFetcher>();
+
+        await using var result = await fetcher.FetchAsync(CreateSource(feedUri), token);
+        Assert.Equal(FeedFetchOutcome.Failed, result.Outcome);
+        Assert.Equal(FetchFailureKind.Transport, result.FailureKind);
+    }
+
+    [Fact]
     public async Task ParserSkipsOversizedLinksAndHashesOversizedExternalIdsWithoutFailingBatch()
     {
         var oversizedLink = "https://example.com/posts/" + new string('a', SourceEntry.MaxOriginalUrlLength);
@@ -572,15 +590,19 @@ public sealed class HttpFeedFetcherIntegrationTests
         CancellationToken cancellationToken)
     {
         using var client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+        listener.Stop();
         await handleClientAsync(client, cancellationToken).ConfigureAwait(false);
     }
 
-    private static Task ResetBeforeHeadersAsync(TcpClient client, CancellationToken cancellationToken)
+    private static async Task ResetBeforeHeadersAsync(TcpClient client, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        client.LingerState = new LingerOption(enable: true, seconds: 0);
-        client.Close();
-        return Task.CompletedTask;
+        var stream = client.GetStream();
+        await using (stream.ConfigureAwait(false))
+        {
+            await ReadHttpRequestHeadersAsync(stream, cancellationToken).ConfigureAwait(false);
+            client.LingerState = new LingerOption(enable: true, seconds: 0);
+            client.Close();
+        }
     }
 
     private static async Task TruncateMidBodyAsync(TcpClient client, CancellationToken cancellationToken)
