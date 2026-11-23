@@ -29,12 +29,15 @@ From the backend root, start the AppHost:
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
 
-The API listens at `http://localhost:18081`. The ingestion gRPC and HTTP health endpoints use ports `18085` and `18082`. The Aspire dashboard opens separately and lists the container and telemetry endpoints. The API serves Scalar in Development at `/v1/reference`.
+The API listens at `http://localhost:18081` and also binds an internal loopback management listener whose port is shown under the API `management` endpoint in the Aspire dashboard. The ingestion gRPC and HTTP health endpoints use ports `18085` and `18082`. The Aspire dashboard opens separately and lists the container, management, and telemetry endpoints. The API serves Scalar in Development at `/v1/reference`.
+
+Public `/v1/health` (and `/v1/alive`) is a cheap liveness check that runs no dependency probes, so unauthenticated requests cannot fan out into PostgreSQL, Valkey, or RabbitMQ. Dependency readiness checks live at `/v1/health/ready` on each host's internal management or health listener only (cached briefly, returning only overall and per-check statuses). Production deployments must bind the management listener to an internal network and never publish it publicly.
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' http://localhost:18081/v1
 curl --fail http://localhost:18081/v1/health
-curl --fail http://localhost:18082/v1/health
+curl --fail http://localhost:<management-port>/v1/health/ready
+curl --fail http://localhost:18082/v1/health/ready
 k6 run load/smoke.js
 ```
 

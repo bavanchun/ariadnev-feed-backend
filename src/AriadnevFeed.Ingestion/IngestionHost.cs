@@ -39,6 +39,11 @@ public static class IngestionHost
         configure?.Invoke(builder);
         var app = builder.Build();
         app.MapHealthEndpoints();
+        if (app.Configuration.GetValue<int?>("HealthPort") is { } healthPort)
+        {
+            app.MapReadinessEndpoint(healthPort, requireHost: false);
+        }
+
         app.MapGrpcHealthChecksService();
         app.MapGrpcService<StatusService>();
         return app;

@@ -14,6 +14,8 @@ namespace AriadnevFeed.Infrastructure.Platform;
 
 public static class PlatformServices
 {
+    private static readonly string[] ReadyTags = ["ready"];
+
     public static IServiceCollection AddPlatform(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
@@ -31,14 +33,15 @@ public static class PlatformServices
             Uri = new Uri(ConnectionString(provider.GetRequiredService<IConfiguration>(), "broker")),
             AutomaticRecoveryEnabled = true,
         });
+        services.AddSingleton<BrokerConnection>();
         services.AddScoped<IOutbox, Outbox>();
         services.AddScoped<ICommandTransaction, CommandTransaction>();
         services.AddScoped<IPlatformReadiness, PlatformReadiness>();
         services.AddDispatcher().AddQuery<GetStatus, PlatformStatus, GetStatusHandler>();
         services.AddHealthChecks()
-            .AddCheck<PostgresHealth>("postgres")
-            .AddCheck<ValkeyHealth>("valkey")
-            .AddCheck<RabbitMqHealth>("rabbitmq");
+            .AddCheck<PostgresHealth>("postgres", tags: ReadyTags)
+            .AddCheck<ValkeyHealth>("valkey", tags: ReadyTags)
+            .AddCheck<RabbitMqHealth>("rabbitmq", tags: ReadyTags);
         return services;
     }
 
