@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Tests.Support;
 using Microsoft.AspNetCore.Builder;
@@ -31,38 +32,38 @@ public sealed class HypermediaTests(PlatformContainers platform) : IClassFixture
         Assert.Equal(HttpStatusCode.OK, wildcardResponse.StatusCode);
         Assert.Equal(HalNegotiation.HalForms, wildcardResponse.Content.Headers.ContentType?.MediaType);
         Assert.Contains("Accept", wildcardResponse.Headers.Vary, StringComparer.OrdinalIgnoreCase);
-        Assert.Equal("{\"_links\":{\"self\":{\"href\":\"/v1\"}}}", await wildcardResponse.Content.ReadAsStringAsync(token));
+        using var wildcardBody = JsonDocument.Parse(await wildcardResponse.Content.ReadAsStringAsync(token));
+        var wildcardLinks = wildcardBody.RootElement.GetProperty("_links");
+        Assert.Equal("/v1", wildcardLinks.GetProperty("self").GetProperty("href").GetString());
+        Assert.Equal("/v1/feed/items{?cursor,limit}", wildcardLinks.GetProperty("feedItems").GetProperty("href").GetString());
+        Assert.True(wildcardLinks.GetProperty("feedItems").GetProperty("templated").GetBoolean());
+        Assert.Equal("/v1/me", wildcardLinks.GetProperty("me").GetProperty("href").GetString());
+        Assert.Equal("/v1/.well-known/openid-configuration", wildcardLinks.GetProperty("openidConfiguration").GetProperty("href").GetString());
 
-        using var halFormsRequest = new HttpRequestMessage(HttpMethod.Get, TemplatedSamplePath);
-        halFormsRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(HalNegotiation.HalForms));
-        using var halFormsResponse = await client.SendAsync(halFormsRequest, token);
+        await AssertSampleRepresentationAsync(client, HalNegotiation.HalForms, HalNegotiation.HalForms, expectTemplates: true, token);
+        await AssertSampleRepresentationAsync(client, HalNegotiation.Hal, HalNegotiation.Hal, expectTemplates: false, token);
+        await AssertSampleRepresentationAsync(client, "application/json", HalNegotiation.HalForms, expectTemplates: true, token);
+    }
 
-        Assert.Equal(HttpStatusCode.OK, halFormsResponse.StatusCode);
-        Assert.Equal(HalNegotiation.HalForms, halFormsResponse.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("Accept", halFormsResponse.Headers.Vary, StringComparer.OrdinalIgnoreCase);
-        using var halFormsBody = JsonDocument.Parse(await halFormsResponse.Content.ReadAsStringAsync(token));
-        Assert.True(halFormsBody.RootElement.TryGetProperty("_templates", out _));
+    private static async Task AssertSampleRepresentationAsync(
+        HttpClient client,
+        string acceptMediaType,
+        string expectedContentType,
+        bool expectTemplates,
+        CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, TemplatedSamplePath);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(acceptMediaType));
+        using var response = await client.SendAsync(request, token).ConfigureAwait(false);
 
-        using var halRequest = new HttpRequestMessage(HttpMethod.Get, TemplatedSamplePath);
-        halRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(HalNegotiation.Hal));
-        using var halResponse = await client.SendAsync(halRequest, token);
-
-        Assert.Equal(HttpStatusCode.OK, halResponse.StatusCode);
-        Assert.Equal(HalNegotiation.Hal, halResponse.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("Accept", halResponse.Headers.Vary, StringComparer.OrdinalIgnoreCase);
-        using var halBody = JsonDocument.Parse(await halResponse.Content.ReadAsStringAsync(token));
-        Assert.False(halBody.RootElement.TryGetProperty("_templates", out _));
-        Assert.Equal(TemplatedSamplePath, halBody.RootElement.GetProperty("_links").GetProperty("self").GetProperty("href").GetString());
-
-        using var jsonRequest = new HttpRequestMessage(HttpMethod.Get, TemplatedSamplePath);
-        jsonRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        using var jsonResponse = await client.SendAsync(jsonRequest, token);
-
-        Assert.Equal(HttpStatusCode.OK, jsonResponse.StatusCode);
-        Assert.Equal(HalNegotiation.HalForms, jsonResponse.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("Accept", jsonResponse.Headers.Vary, StringComparer.OrdinalIgnoreCase);
-        using var jsonBody = JsonDocument.Parse(await jsonResponse.Content.ReadAsStringAsync(token));
-        Assert.True(jsonBody.RootElement.TryGetProperty("_templates", out _));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(expectedContentType, response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("Accept", response.Headers.Vary, StringComparer.OrdinalIgnoreCase);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+        Assert.Equal(expectTemplates, body.RootElement.TryGetProperty("_templates", out _));
+        Assert.Equal(
+            TemplatedSamplePath,
+            body.RootElement.GetProperty("_links").GetProperty("self").GetProperty("href").GetString());
     }
 
     [Fact]
@@ -185,8 +186,8 @@ public sealed class HypermediaTests(PlatformContainers platform) : IClassFixture
                 {
                     if (string.Equals(context.Request.Path.Value, TemplatedSamplePath, StringComparison.Ordinal))
                     {
-                        var resource = new Resource(
-                            new RootLinks(new Link(TemplatedSamplePath)),
+                        var resource = new SampleResource(
+                            new SampleLinks(new Link(TemplatedSamplePath)),
                             Templates: new Dictionary<string, Template>(StringComparer.Ordinal)
                             {
                                 ["default"] = new("POST", TemplatedSamplePath, [new TemplateProperty("title", Required: true)]),
@@ -200,5 +201,15 @@ public sealed class HypermediaTests(PlatformContainers platform) : IClassFixture
 
                 next(app);
             };
+
+        private sealed record SampleLinks([property: JsonRequired] Link Self);
+
+        private sealed record SampleResource(
+            [property: JsonPropertyName("_links"), JsonRequired] SampleLinks Links,
+            [property: JsonPropertyName("_templates"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            IReadOnlyDictionary<string, Template>? Templates = null) : IHalResource
+        {
+            object IHalResource.Links => Links;
+        }
     }
 }

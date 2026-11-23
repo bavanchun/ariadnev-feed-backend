@@ -28,12 +28,12 @@
             "content": {
               "application/prs.hal-forms+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Resource"
+                  "$ref": "#/components/schemas/RootResource"
                 }
               },
               "application/hal+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Resource"
+                  "$ref": "#/components/schemas/RootResource"
                 }
               }
             }
@@ -70,10 +70,458 @@
           }
         }
       }
+    },
+    "/v1/feed/items": {
+      "get": {
+        "tags": [
+          "FeedItemEndpoints"
+        ],
+        "summary": "List feed items",
+        "description": "Returns a page of feed items ordered newest first by listing time and identifier, paginated with an opaque cursor.",
+        "operationId": "listFeedItems",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque pagination cursor returned by a previous page's next link.",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of feed items to return (1 to 50, default 20).",
+            "schema": {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/prs.hal-forms+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedItemCollection"
+                }
+              },
+              "application/hal+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedItemCollection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not Acceptable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feed/items/{id}": {
+      "get": {
+        "tags": [
+          "FeedItemEndpoints"
+        ],
+        "summary": "Get a feed item",
+        "description": "Returns a single feed item with its embedded source and links to the original article and collection.",
+        "operationId": "getFeedItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Unique identifier of the feed item (UUID v7).",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/prs.hal-forms+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedItem"
+                }
+              },
+              "application/hal+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not Acceptable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "tags": [
+          "CurrentUserEndpoint"
+        ],
+        "summary": "Current authenticated user",
+        "description": "Returns the profile of the authenticated member associated with the bearer access token.",
+        "operationId": "getCurrentUser",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/prs.hal-forms+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentUser"
+                }
+              },
+              "application/hal+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not Acceptable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "api"
+            ]
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "CurrentUser": {
+        "required": [
+          "id",
+          "displayName",
+          "githubLogin",
+          "avatarUrl",
+          "_links"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "githubLogin": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "_links": {
+            "$ref": "#/components/schemas/CurrentUserLinks"
+          }
+        }
+      },
+      "CurrentUserLinks": {
+        "required": [
+          "self"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
+      "FeedItem": {
+        "required": [
+          "id",
+          "title",
+          "excerpt",
+          "language",
+          "publishedAt",
+          "listedAt",
+          "_links",
+          "_embedded"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "language": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "listedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "_links": {
+            "$ref": "#/components/schemas/FeedItemLinks"
+          },
+          "_embedded": {
+            "$ref": "#/components/schemas/FeedItemEmbedded"
+          }
+        }
+      },
+      "FeedItemCollection": {
+        "required": [
+          "pageSize",
+          "_links",
+          "_embedded"
+        ],
+        "type": "object",
+        "properties": {
+          "pageSize": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer",
+            "format": "int32"
+          },
+          "_links": {
+            "$ref": "#/components/schemas/FeedItemCollectionLinks"
+          },
+          "_embedded": {
+            "$ref": "#/components/schemas/FeedItemCollectionEmbedded"
+          }
+        }
+      },
+      "FeedItemCollectionEmbedded": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedItem"
+            }
+          }
+        }
+      },
+      "FeedItemCollectionLinks": {
+        "required": [
+          "self"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "next": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
+      "FeedItemEmbedded": {
+        "required": [
+          "source"
+        ],
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/FeedSource"
+          }
+        }
+      },
+      "FeedItemLinks": {
+        "required": [
+          "self",
+          "original",
+          "collection"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "original": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "collection": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
+      "FeedSource": {
+        "required": [
+          "id",
+          "name",
+          "siteUrl",
+          "_links"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "siteUrl": {
+            "type": "string"
+          },
+          "_links": {
+            "$ref": "#/components/schemas/FeedSourceLinks"
+          }
+        }
+      },
+      "FeedSourceLinks": {
+        "required": [
+          "site"
+        ],
+        "type": "object",
+        "properties": {
+          "site": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
       "Link": {
         "required": [
           "href"
@@ -132,7 +580,30 @@
           }
         }
       },
-      "Resource": {
+      "RootLinks": {
+        "required": [
+          "self",
+          "feedItems",
+          "me",
+          "openidConfiguration"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "feedItems": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "me": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "openidConfiguration": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
+      "RootResource": {
         "required": [
           "_links"
         ],
@@ -147,7 +618,7 @@
               "object"
             ],
             "additionalProperties": {
-              "$ref": "#/components/schemas/Resource"
+              "$ref": "#/components/schemas/RootResource"
             }
           },
           "_templates": {
@@ -158,17 +629,6 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Template"
             }
-          }
-        }
-      },
-      "RootLinks": {
-        "required": [
-          "self"
-        ],
-        "type": "object",
-        "properties": {
-          "self": {
-            "$ref": "#/components/schemas/Link"
           }
         }
       },
@@ -209,11 +669,24 @@
           }
         }
       }
+    },
+    "securitySchemes": {
+      "oidc": {
+        "type": "openIdConnect",
+        "description": "OpenID Connect bearer token issued by the AriadnevFeed identity provider.",
+        "openIdConnectUrl": "/v1/.well-known/openid-configuration"
+      }
     }
   },
   "tags": [
     {
       "name": "RootEndpoint"
+    },
+    {
+      "name": "FeedItemEndpoints"
+    },
+    {
+      "name": "CurrentUserEndpoint"
     }
   ]
 }

@@ -1,3 +1,6 @@
+using AriadnevFeed.Api.Feed;
+using AriadnevFeed.Api.Identity;
+
 namespace AriadnevFeed.Api.Hypermedia;
 
 internal static class RootEndpoint
@@ -11,7 +14,16 @@ internal static class RootEndpoint
     {
         var self = links.GetPathByName(context, "getRoot")
             ?? throw new InvalidOperationException("The root route was not found.");
-        var root = new Resource(new RootLinks(new Link(self)));
+        var feedItemsPath = links.GetPathByName(context, FeedItemEndpoints.ListRouteName)
+            ?? throw new InvalidOperationException("The feed item collection route was not found.");
+        var mePath = links.GetPathByName(context, CurrentUserEndpoint.RouteName)
+            ?? throw new InvalidOperationException("The current user route was not found.");
+
+        var root = new RootResource(new RootLinks(
+            Self: new Link(self),
+            FeedItems: new Link($"{feedItemsPath}{{?cursor,limit}}", Templated: true),
+            Me: new Link(mePath),
+            OpenIdConfiguration: new Link(HalOpenApi.OpenIdConfigurationPath, Type: "application/json")));
         return HalResults.Ok(context, root, RootCachePolicy);
     }
 }
