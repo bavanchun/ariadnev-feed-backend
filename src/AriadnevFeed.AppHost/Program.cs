@@ -1,6 +1,7 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 
+var useGitHubStandIn = args.Contains("--github-stand-in", StringComparer.Ordinal);
 var builder = DistributedApplication.CreateBuilder(args);
 
 const string postgresImage = "pgvector/pgvector";
@@ -52,7 +53,9 @@ var ingestion = builder.AddDotnetProject("ingestion", ingestionProject)
     .WithEnvironment("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
     .WithHttpHealthCheck("/v1/health/ready", endpointName: "http");
 
-builder.AddDotnetProject("api", "../AriadnevFeed.Api/AriadnevFeed.Api.csproj")
+var webClientSecret = builder.AddParameter("web-client-secret", secret: true);
+
+var api = builder.AddDotnetProject("api", "../AriadnevFeed.Api/AriadnevFeed.Api.csproj")
     .WithHttpEndpoint(name: "management", env: "ManagementPort", isProxied: false)
     .WithReference(ingestion).WaitFor(ingestion)
     .WithReference(database).WaitFor(database)
@@ -61,6 +64,38 @@ builder.AddDotnetProject("api", "../AriadnevFeed.Api/AriadnevFeed.Api.csproj")
     .WaitFor(grafana)
     .WithEnvironment("OTEL_EXPORTER_OTLP_ENDPOINT", grafana.GetEndpoint("otlp"))
     .WithEnvironment("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+    .WithEnvironment("Identity__Clients__Web__ClientSecret", webClientSecret)
     .WithHttpHealthCheck("/v1/health/ready", endpointName: "management");
+
+api.WithEnvironment("Identity__Issuer", ReferenceExpression.Create($"{api.GetEndpoint("http")}/v1/"));
+
+if (useGitHubStandIn)
+{
+    var standInClientId = "ariadnev-dev-github-stand-in";
+    var standInClientSecret = Guid.NewGuid().ToString("N");
+    var standIn = builder.AddDotnetProject(
+            "github-stand-in",
+            "../../tests/Support/GitHubStandIn/GitHubStandIn.csproj",
+            options => options.ExcludeLaunchProfile = true)
+        .WithHttpEndpoint(name: "http", env: "ASPNETCORE_HTTP_PORTS")
+        .WithEnvironment("GitHubStandIn__ClientId", standInClientId)
+        .WithEnvironment("GitHubStandIn__ClientSecret", standInClientSecret)
+        .WithHttpHealthCheck("/health", endpointName: "http");
+
+    var standInEndpoint = standIn.GetEndpoint("http");
+    api.WaitFor(standIn)
+        .WithEnvironment("Identity__GitHub__ClientId", standInClientId)
+        .WithEnvironment("Identity__GitHub__ClientSecret", standInClientSecret)
+        .WithEnvironment("Identity__GitHub__AuthorizationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/authorize"))
+        .WithEnvironment("Identity__GitHub__TokenEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/access_token"))
+        .WithEnvironment("Identity__GitHub__UserInformationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/user"));
+}
+else
+{
+    var gitHubClientId = builder.AddParameter("github-client-id", secret: true);
+    var gitHubClientSecret = builder.AddParameter("github-client-secret", secret: true);
+    api.WithEnvironment("Identity__GitHub__ClientId", gitHubClientId)
+        .WithEnvironment("Identity__GitHub__ClientSecret", gitHubClientSecret);
+}
 
 await builder.Build().RunAsync().ConfigureAwait(false);

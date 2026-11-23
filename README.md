@@ -98,6 +98,30 @@ The ingestion host polls approved RSS 2.0 and Atom 1.0 feeds configured under `I
   - `ariadnevfeed.ingestion.entries_discovered` (counter): new or changed entries enqueued.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): invalid entries skipped during parsing.
 
+## Sign-in
+
+The API hosts an OpenID Connect provider under `/v1/` using OpenIddict and ASP.NET Core Identity (discovery at `/v1/.well-known/openid-configuration`, JWKS at `/v1/.well-known/jwks`, endpoints at `/v1/connect/{authorize,token,userinfo,revoke,endsession}` and `/v1/connect/github/callback`). The local sign-in cookie (`__Host-ariadnev-signin`) is `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, session-only, with a 30-minute absolute lifetime.
+
+- **Local browser rule**: `__Host-` cookies require `Secure`. Chromium and Firefox accept `Secure` cookies on `http://localhost`; Safari does not. Use Chromium or Firefox for local sign-in.
+- **Development sign-in (GitHub stand-in)**: starts a local GitHub stand-in server (Development only; the API refuses to start outside Development when any `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` override is set) that signs in a fixed development member without requiring a GitHub OAuth App:
+
+```bash
+ak secrets run \
+  --env Parameters__web-client-secret=ARIADNEV_WEB_CLIENT_SECRET \
+  -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+```
+
+- **Real GitHub sign-in**: load the vault credentials into the AppHost environment or user secrets without printing them:
+
+```bash
+ak secrets run --env SECRET=ARIADNEV_WEB_CLIENT_SECRET -- \
+  sh -c 'dotnet user-secrets set "Parameters:web-client-secret" "$SECRET" --project src/AriadnevFeed.AppHost'
+ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_ID -- \
+  sh -c 'dotnet user-secrets set "Parameters:github-client-id" "$SECRET" --project src/AriadnevFeed.AppHost'
+ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_SECRET -- \
+  sh -c 'dotnet user-secrets set "Parameters:github-client-secret" "$SECRET" --project src/AriadnevFeed.AppHost'
+```
+
 ## Dependency licences
 
 NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.props) and each project's lock file. The scripts inspect restored dependencies against the shared policy. Fractions embeds the BSD-2-Clause text. The licence check verifies the archive's licence file by SHA-256.

@@ -1,0 +1,75 @@
+namespace AriadnevFeed.Api.Identity;
+
+public sealed class IdentityOptions
+{
+    public const string SectionName = "Identity";
+    public const string DefaultApiScope = "api";
+    public const string DefaultApiAudience = "ariadnev-feed-api";
+    public const string SignInCookieScheme = "AriadnevFeed.SignIn";
+    public const string SignInCookieName = "__Host-ariadnev-signin";
+    public const string GitHubProviderName = "GitHub";
+    public const string ApiScopePolicy = "ApiScope";
+
+    public string Issuer { get; set; } = string.Empty;
+
+    public bool UseEphemeralKeys { get; set; }
+
+    public TimeSpan TokenPruningInterval { get; set; } = TimeSpan.FromHours(6);
+
+    public TimeSpan? RefreshTokenReuseLeeway { get; set; }
+
+    public TimeSpan? AuthorizationCodeLifetime { get; set; }
+
+    public ClientsOptions Clients { get; set; } = new();
+
+    public GitHubOptions GitHub { get; set; } = new();
+
+    public CertificateOptions SigningCertificate { get; set; } = new();
+
+    public CertificateOptions EncryptionCertificate { get; set; } = new();
+
+    public sealed class ClientsOptions
+    {
+        public WebClientOptions Web { get; set; } = new();
+    }
+
+    public sealed class WebClientOptions
+    {
+        public string ClientId { get; set; } = "ariadnev-feed-web";
+
+        public string ClientSecret { get; set; } = string.Empty;
+
+        public IList<string> RedirectUris { get; } = [];
+
+        public IList<string> PostLogoutRedirectUris { get; } = [];
+    }
+
+    public sealed class GitHubOptions
+    {
+        public string ClientId { get; set; } = string.Empty;
+
+        public string ClientSecret { get; set; } = string.Empty;
+
+        public string? AuthorizationEndpoint { get; set; }
+
+        public string? TokenEndpoint { get; set; }
+
+        public string? UserInformationEndpoint { get; set; }
+
+        public bool HasEndpointOverride =>
+            !string.IsNullOrWhiteSpace(AuthorizationEndpoint) ||
+            !string.IsNullOrWhiteSpace(TokenEndpoint) ||
+            !string.IsNullOrWhiteSpace(UserInformationEndpoint);
+
+        public bool HasCredentials =>
+            !string.IsNullOrWhiteSpace(ClientId) &&
+            !string.IsNullOrWhiteSpace(ClientSecret);
+    }
+
+    public sealed class CertificateOptions
+    {
+        public string? Path { get; set; }
+
+        public string? Password { get; set; }
+    }
+}

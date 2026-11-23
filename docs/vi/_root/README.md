@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 371fb1d296e1cfebd001b943a917469368e8565679b2fe19c37b9b59a3904dce
+source_sha256: f496861564faea1ef8007f4eb58dd6b1b914fb191d4f8930a9cf6456b354cd0b
 ---
 
 # Backend AriadnevFeed
@@ -102,6 +102,30 @@ Dịch vụ thu thập định kỳ lấy dữ liệu từ các nguồn RSS 2.0 
   - `ariadnevfeed.ingestion.fetches` (counter, thẻ `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): số mục mới hoặc đã thay đổi được đưa vào outbox.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): số mục không hợp lệ bị bỏ qua khi phân tích.
+
+## Đăng nhập
+
+API vận hành nhà cung cấp OpenID Connect dưới `/v1/` bằng OpenIddict và ASP.NET Core Identity (discovery tại `/v1/.well-known/openid-configuration`, JWKS tại `/v1/.well-known/jwks`, các endpoint tại `/v1/connect/{authorize,token,userinfo,revoke,endsession}` và `/v1/connect/github/callback`). Cookie đăng nhập cục bộ (`__Host-ariadnev-signin`) có thuộc tính `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, chỉ tồn tại theo phiên với thời hạn tuyệt đối 30 phút.
+
+- **Quy tắc trình duyệt ở máy local**: cookie có tiền tố `__Host-` yêu cầu `Secure`. Chromium và Firefox chấp nhận cookie `Secure` trên `http://localhost`; Safari thì không. Hãy dùng Chromium hoặc Firefox khi đăng nhập ở máy local.
+- **Đăng nhập phát triển (máy chủ giả lập GitHub)**: khởi động máy chủ giả lập GitHub cục bộ (chỉ dùng trong môi trường Development; API từ chối khởi động ngoài Development nếu có bất kỳ cấu hình ghi đè `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` nào) và đăng nhập một thành viên phát triển cố định mà không cần GitHub OAuth App:
+
+```bash
+ak secrets run \
+  --env Parameters__web-client-secret=ARIADNEV_WEB_CLIENT_SECRET \
+  -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+```
+
+- **Đăng nhập GitHub thật**: nạp các giá trị bí mật từ vault vào biến môi trường AppHost hoặc user secrets mà không in ra giá trị:
+
+```bash
+ak secrets run --env SECRET=ARIADNEV_WEB_CLIENT_SECRET -- \
+  sh -c 'dotnet user-secrets set "Parameters:web-client-secret" "$SECRET" --project src/AriadnevFeed.AppHost'
+ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_ID -- \
+  sh -c 'dotnet user-secrets set "Parameters:github-client-id" "$SECRET" --project src/AriadnevFeed.AppHost'
+ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_SECRET -- \
+  sh -c 'dotnet user-secrets set "Parameters:github-client-secret" "$SECRET" --project src/AriadnevFeed.AppHost'
+```
 
 ## Giấy phép phụ thuộc
 

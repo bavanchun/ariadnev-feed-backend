@@ -77,4 +77,31 @@ public sealed class LayerTests
             }
         }
     }
+
+    [Fact]
+    public void BusinessLayersDoNotDependOnIdentityOrOpenIddict()
+    {
+        var businessAssemblies = new[] { typeof(PlatformStatus).Assembly, typeof(Dispatcher).Assembly };
+        var forbiddenPrefixes = new[] { "Microsoft.AspNetCore.Identity", "OpenIddict" };
+
+        foreach (var assembly in businessAssemblies)
+        {
+            var referencedAssemblies = assembly.GetReferencedAssemblies()
+                .Select(reference => reference.Name ?? string.Empty)
+                .ToArray();
+            foreach (var prefix in forbiddenPrefixes)
+            {
+                Assert.DoesNotContain(
+                    referencedAssemblies,
+                    name => name.StartsWith(prefix, StringComparison.Ordinal));
+            }
+        }
+
+        var architecture = new ArchLoader().LoadAssemblies(businessAssemblies).Build();
+        var business = ArchRuleDefinition.Types().That().ResideInAssembly(typeof(PlatformStatus).Assembly)
+            .Or().ResideInAssembly(typeof(Dispatcher).Assembly);
+        ArchRuleDefinition.Types().That().Are(business).Should().NotDependOnAnyTypesThat()
+            .ResideInNamespaceMatching(@"^(Microsoft\.AspNetCore\.Identity|OpenIddict)(\.|$)")
+            .Check(architecture);
+    }
 }
