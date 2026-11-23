@@ -1,3 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
+using AriadnevFeed.Domain;
+using AriadnevFeed.Domain.Feed;
 using AriadnevFeed.Domain.Ingestion;
 using Xunit;
 
@@ -144,5 +148,69 @@ public sealed class SourceEntryTests
 
         Assert.Equal("vi", vietnamese!.Language);
         Assert.Equal("en", unsupported!.Language);
+    }
+
+    [Fact]
+    public void SkipsEntriesWhoseLinkExceedsMaximumLengthAndAcceptsBoundaryLength()
+    {
+        const string prefix = "https://example.com/posts/";
+        var exactLimitUrl = prefix + new string('a', SourceEntry.MaxOriginalUrlLength - prefix.Length);
+        var oversizedUrl = prefix + new string('a', SourceEntry.MaxOriginalUrlLength - prefix.Length + 1);
+
+        Assert.Equal(SourceEntry.MaxOriginalUrlLength, exactLimitUrl.Length);
+        Assert.Equal(SourceEntry.MaxOriginalUrlLength + 1, oversizedUrl.Length);
+
+        var accepted = SourceEntry.TryCreate(
+            "guid-boundary", "Boundary Link", exactLimitUrl, null, null, "en", Now, Now, true, 500, out var boundaryEntry);
+        var rejected = SourceEntry.TryCreate(
+            "guid-oversized", "Oversized Link", oversizedUrl, null, null, "en", Now, Now, true, 500, out var oversizedEntry);
+
+        Assert.True(accepted);
+        Assert.NotNull(boundaryEntry);
+        Assert.Equal(SourceEntry.MaxOriginalUrlLength, boundaryEntry.OriginalUrl.AbsoluteUri.Length);
+
+        Assert.False(rejected);
+        Assert.Null(oversizedEntry);
+    }
+
+    [Fact]
+    public void HashesExternalIdsExceedingMaximumLengthToPrefixedSha256Hex()
+    {
+        var exactId = new string('g', SourceEntry.MaxExternalIdLength);
+        var oversizedId = new string('g', SourceEntry.MaxExternalIdLength + 1);
+        var expectedHash = FeedEntryLimits.HashedExternalIdPrefix +
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(oversizedId)));
+
+        Assert.True(SourceEntry.TryCreate(
+            exactId, "Exact External ID", "https://example.com/exact", null, null, "en", Now, Now, true, 500, out var exactEntry));
+        Assert.True(SourceEntry.TryCreate(
+            oversizedId, "Oversized External ID", "https://example.com/over", null, null, "en", Now, Now, true, 500, out var hashedEntry));
+
+        Assert.Equal(exactId, exactEntry!.ExternalId);
+        Assert.StartsWith("sha256:", hashedEntry!.ExternalId, StringComparison.Ordinal);
+        Assert.Equal(71, hashedEntry.ExternalId.Length);
+        Assert.Equal(expectedHash, hashedEntry.ExternalId);
+
+        const string prefix = "https://example.com/long-fallback/";
+        var longValidLink = prefix + new string('p', 1500 - prefix.Length);
+        var expectedFallbackHash = FeedEntryLimits.HashedExternalIdPrefix +
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(longValidLink)));
+
+        Assert.True(SourceEntry.TryCreate(
+            rawExternalId: null, "Fallback Link External ID", longValidLink, null, null, "en", Now, Now, true, 500, out var fallbackEntry));
+        Assert.Equal(71, fallbackEntry!.ExternalId.Length);
+        Assert.Equal(expectedFallbackHash, fallbackEntry.ExternalId);
+    }
+
+    [Fact]
+    public void EntryLengthLimitsAreSharedAcrossIngestionAndFeedDomains()
+    {
+        Assert.Equal(2048, FeedEntryLimits.MaxOriginalUrlLength);
+        Assert.Equal(FeedEntryLimits.MaxOriginalUrlLength, SourceEntry.MaxOriginalUrlLength);
+        Assert.Equal(FeedEntryLimits.MaxOriginalUrlLength, FeedItem.MaxUrlLength);
+
+        Assert.Equal(1024, FeedEntryLimits.MaxExternalIdLength);
+        Assert.Equal(FeedEntryLimits.MaxExternalIdLength, SourceEntry.MaxExternalIdLength);
+        Assert.Equal(FeedEntryLimits.MaxExternalIdLength, FeedItem.MaxExternalIdLength);
     }
 }

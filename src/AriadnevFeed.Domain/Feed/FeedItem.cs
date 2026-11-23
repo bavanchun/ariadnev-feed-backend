@@ -2,11 +2,11 @@ namespace AriadnevFeed.Domain.Feed;
 
 public sealed class FeedItem
 {
-    public const int MaxExternalIdLength = 1024;
-    public const int MaxTitleLength = 500;
-    public const int MaxExcerptLength = 500;
-    public const int MaxUrlLength = 2048;
-    public const int MaxContentHashLength = 64;
+    public const int MaxExternalIdLength = FeedEntryLimits.MaxExternalIdLength;
+    public const int MaxTitleLength = FeedEntryLimits.MaxTitleLength;
+    public const int MaxExcerptLength = FeedEntryLimits.MaxExcerptLength;
+    public const int MaxUrlLength = FeedEntryLimits.MaxOriginalUrlLength;
+    public const int MaxContentHashLength = FeedEntryLimits.MaxContentHashLength;
 
     public static readonly TimeSpan MaxFutureClockSkew = TimeSpan.FromHours(1);
 

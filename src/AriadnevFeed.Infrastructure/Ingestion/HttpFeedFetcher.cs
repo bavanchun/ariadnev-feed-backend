@@ -65,6 +65,14 @@ internal sealed class HttpFeedFetcher(HttpClient httpClient, IOptions<IngestionO
         {
             return FeedFetchResult.Failed(FetchFailureKind.HttpStatus);
         }
+        catch (IOException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return FeedFetchResult.Failed(FetchFailureKind.Transport);
+        }
+        catch (InvalidDataException)
+        {
+            return FeedFetchResult.Failed(FetchFailureKind.Transport);
+        }
     }
 
     private async Task<FeedFetchResult> ExecuteFetchLoopAsync(

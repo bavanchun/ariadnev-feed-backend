@@ -85,7 +85,7 @@ if (app.Environment.IsDevelopment())
 
 var versions = app.MapGroup("/v1");
 versions.MapGet(string.Empty, RootEndpoint.Get)
-    .WithName("getRoot")
+    .WithName(RootEndpoint.RouteName)
     .WithSummary("Root resource")
     .WithDescription("Entry point of the API. Follow the links in the response to discover the rest.")
     .Produces<RootResource>(StatusCodes.Status200OK, RootEndpoint.HalForms, RootEndpoint.Hal)

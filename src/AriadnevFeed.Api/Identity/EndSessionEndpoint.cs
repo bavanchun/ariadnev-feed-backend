@@ -30,8 +30,18 @@ internal static partial class EndSessionEndpoint
             return Problems.BadRequest("Invalid end-session request", "The supplied id_token_hint is not valid.");
         }
 
-        await context.SignOutAsync(IdentityOptions.SignInCookieScheme).ConfigureAwait(false);
-        LogEndSessionSucceeded(logger, userId);
+        var cookieResult = await context.AuthenticateAsync(IdentityOptions.SignInCookieScheme)
+            .ConfigureAwait(false);
+        var cookieSubject = cookieResult.Succeeded ? cookieResult.Principal?.GetClaim(Claims.Subject) : null;
+        if (Guid.TryParse(cookieSubject, out var cookieUserId) && cookieUserId == userId)
+        {
+            await context.SignOutAsync(IdentityOptions.SignInCookieScheme).ConfigureAwait(false);
+            LogEndSessionSucceeded(logger, userId);
+        }
+        else
+        {
+            LogEndSessionCookiePreserved(logger, userId);
+        }
 
         var properties = new AuthenticationProperties
         {
@@ -42,6 +52,9 @@ internal static partial class EndSessionEndpoint
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Ended local sign-in session for user {UserId}")]
     private static partial void LogEndSessionSucceeded(ILogger logger, Guid userId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Preserved local sign-in cookie on end-session request for user {UserId} because cookie subject did not match")]
+    private static partial void LogEndSessionCookiePreserved(ILogger logger, Guid userId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Rejected end-session request without id_token_hint")]
     private static partial void LogMissingIdTokenHint(ILogger logger);

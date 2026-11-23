@@ -56,6 +56,19 @@ internal static class HalOpenApi
             pageSizeSchema.Maximum = ListFeedItems.MaxLimit.ToString(CultureInfo.InvariantCulture);
         }
 
+        if (type == typeof(FeedItem) &&
+            schema.Properties is { } itemProperties &&
+            itemProperties.TryGetValue("language", out var languageProperty) &&
+            languageProperty is OpenApiSchema languageSchema)
+        {
+            languageSchema.Type = JsonSchemaType.String;
+            languageSchema.Enum =
+            [
+                JsonValue.Create("vi"),
+                JsonValue.Create("en"),
+            ];
+        }
+
         return Task.CompletedTask;
     }
 
@@ -96,13 +109,19 @@ internal static class HalOpenApi
         OpenApiOperationTransformerContext context,
         CancellationToken cancellationToken)
     {
-        if (string.Equals(operation.OperationId, FeedItemEndpoints.ListRouteName, StringComparison.Ordinal))
+        if (string.Equals(operation.OperationId, RootEndpoint.RouteName, StringComparison.Ordinal))
+        {
+            ConfigureCacheableResponses(operation);
+        }
+        else if (string.Equals(operation.OperationId, FeedItemEndpoints.ListRouteName, StringComparison.Ordinal))
         {
             ConfigureListFeedItemsParameters(operation);
+            ConfigureCacheableResponses(operation);
         }
         else if (string.Equals(operation.OperationId, FeedItemEndpoints.GetRouteName, StringComparison.Ordinal))
         {
             ConfigureGetFeedItemParameters(operation);
+            ConfigureCacheableResponses(operation);
         }
         else if (string.Equals(operation.OperationId, CurrentUserEndpoint.RouteName, StringComparison.Ordinal))
         {
@@ -117,6 +136,44 @@ internal static class HalOpenApi
         }
 
         return Task.CompletedTask;
+    }
+
+    private static void ConfigureCacheableResponses(OpenApiOperation operation)
+    {
+        operation.Responses ??= [];
+
+        if (operation.Responses.TryGetValue("200", out var okResponse) && okResponse is OpenApiResponse ok)
+        {
+            ok.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
+            AddCacheHeaders(ok.Headers);
+        }
+
+        var notModifiedHeaders = new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
+        AddCacheHeaders(notModifiedHeaders);
+        operation.Responses["304"] = new OpenApiResponse
+        {
+            Description = "Not Modified",
+            Headers = notModifiedHeaders,
+        };
+    }
+
+    private static void AddCacheHeaders(IDictionary<string, IOpenApiHeader> headers)
+    {
+        headers["ETag"] = new OpenApiHeader
+        {
+            Description = "Strong entity tag computed from the negotiated media type and serialized representation.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        };
+        headers["Cache-Control"] = new OpenApiHeader
+        {
+            Description = "Cache directives for the representation.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        };
+        headers["Vary"] = new OpenApiHeader
+        {
+            Description = "Request headers that affect content negotiation.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        };
     }
 
     private static void ConfigureListFeedItemsParameters(OpenApiOperation operation)

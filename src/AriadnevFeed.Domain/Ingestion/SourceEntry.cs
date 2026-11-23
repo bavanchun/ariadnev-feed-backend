@@ -6,8 +6,10 @@ namespace AriadnevFeed.Domain.Ingestion;
 
 public sealed record SourceEntry
 {
-    public const int MaxTitleLength = 500;
-    public const int MaxExcerptLength = 500;
+    public const int MaxTitleLength = FeedEntryLimits.MaxTitleLength;
+    public const int MaxExcerptLength = FeedEntryLimits.MaxExcerptLength;
+    public const int MaxOriginalUrlLength = FeedEntryLimits.MaxOriginalUrlLength;
+    public const int MaxExternalIdLength = FeedEntryLimits.MaxExternalIdLength;
 
     public static readonly TimeSpan MaxFutureClockSkew = TimeSpan.FromHours(1);
 
@@ -110,12 +112,12 @@ public sealed record SourceEntry
     {
         if (!string.IsNullOrWhiteSpace(rawExternalId))
         {
-            return rawExternalId.Trim();
+            return BoundExternalId(rawExternalId.Trim());
         }
 
         if (originalUrl is not null)
         {
-            return originalUrl.AbsoluteUri;
+            return BoundExternalId(originalUrl.AbsoluteUri);
         }
 
         var titlePart = NormalizeWhitespace(normalizedTitle);
@@ -239,7 +241,8 @@ public sealed record SourceEntry
 
         if ((!string.Equals(candidate.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
              !string.Equals(candidate.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) ||
-            string.IsNullOrWhiteSpace(candidate.Host))
+            string.IsNullOrWhiteSpace(candidate.Host) ||
+            candidate.AbsoluteUri.Length > MaxOriginalUrlLength)
         {
             return false;
         }
@@ -247,6 +250,11 @@ public sealed record SourceEntry
         uri = candidate;
         return true;
     }
+
+    private static string BoundExternalId(string candidate) =>
+        candidate.Length > MaxExternalIdLength
+            ? FeedEntryLimits.HashedExternalIdPrefix + HashSha256Hex(candidate)
+            : candidate;
 
     private static string HashSha256Hex(string input)
     {

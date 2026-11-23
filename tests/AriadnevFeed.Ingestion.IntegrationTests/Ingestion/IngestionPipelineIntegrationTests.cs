@@ -6,6 +6,7 @@ using System.Text;
 using AriadnevFeed.Application.Ingestion;
 using AriadnevFeed.Application.Ingestion.Events;
 using AriadnevFeed.Application.Platform;
+using AriadnevFeed.Domain.Ingestion;
 using AriadnevFeed.Infrastructure.Ingestion;
 using AriadnevFeed.Infrastructure.Platform;
 using AriadnevFeed.Tests.Support;
@@ -150,7 +151,103 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
         Assert.Equal(6, allClaimed.Distinct().Count());
     }
 
-    private WebApplication BuildHost(Uri feedUrl, bool allowPrivateAddresses)
+    [Fact]
+    public async Task MidBodyConnectionResetAndUnexpectedPollErrorRecordFailureAndExponentialBackoff()
+    {
+        using var timeLimit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeLimit.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeLimit.Token;
+
+        await using var source = NpgsqlDataSource.Create(platform.Postgres);
+        await ResetStateAsync(source, token);
+
+        var resetState = new MutableFeedState(string.Empty, null, null) { AbortMidBody = true };
+        await using var fixtureServer = await StartFeedServerAsync(resetState, token);
+
+        var metrics = new MetricsRecorder();
+        using var meterListener = CreateMeterListener(metrics);
+
+        var startedAt = DateTimeOffset.UtcNow;
+        await using (var resetHost = BuildHost(fixtureServer.Url("/feed.xml"), allowPrivateAddresses: true))
+        {
+            await resetHost.StartAsync(token);
+            await UntilAsync(async () => await ReadFailuresAsync(source, "fixture-rss", token).ConfigureAwait(false) == 1, token);
+            var firstNextFetch = await ReadNextFetchAtAsync(source, "fixture-rss", token);
+            Assert.True(firstNextFetch >= startedAt + TimeSpan.FromMinutes(25));
+            Assert.True(metrics.Failed >= 1);
+
+            await MakeSourceDueAsync(source, "fixture-rss", token);
+            await UntilAsync(async () => await ReadFailuresAsync(source, "fixture-rss", token).ConfigureAwait(false) == 2, token);
+            var secondNextFetch = await ReadNextFetchAtAsync(source, "fixture-rss", token);
+            Assert.True(secondNextFetch >= startedAt + TimeSpan.FromMinutes(55));
+            await resetHost.StopAsync(token);
+        }
+
+        await ResetStateAsync(source, token);
+        var failedBeforeUnexpected = metrics.Failed;
+        var unexpectedStartedAt = DateTimeOffset.UtcNow;
+        await using var throwingHost = BuildHost(
+            fixtureServer.Url("/feed.xml"),
+            allowPrivateAddresses: true,
+            configureServices: services => services.AddScoped<IFeedFetcher, ThrowingFeedFetcher>());
+        await throwingHost.StartAsync(token);
+        await UntilAsync(async () => await ReadFailuresAsync(source, "fixture-rss", token).ConfigureAwait(false) == 1, token);
+        var unexpectedNextFetch = await ReadNextFetchAtAsync(source, "fixture-rss", token);
+        Assert.True(unexpectedNextFetch >= unexpectedStartedAt + TimeSpan.FromMinutes(25));
+        Assert.True(metrics.Failed > failedBeforeUnexpected);
+        await throwingHost.StopAsync(token);
+    }
+
+    [Fact]
+    public async Task PollerClaimsBatchWithLeaseCoveringEntireBatchFetchBudget()
+    {
+        using var timeLimit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeLimit.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeLimit.Token;
+
+        await using var source = NpgsqlDataSource.Create(platform.Postgres);
+        await ResetStateAsync(source, token);
+
+        var blockingFetcher = new BlockingFeedFetcher();
+        var startedAt = DateTimeOffset.UtcNow;
+        await using var host = BuildHost(
+            new Uri("https://sample.example.com/feed.xml"),
+            allowPrivateAddresses: true,
+            extraSettings: new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["Ingestion:BatchSize"] = "4",
+                ["Ingestion:FetchTimeout"] = "00:00:15",
+            },
+            configureServices: services => services.AddSingleton<IFeedFetcher>(blockingFetcher));
+
+        await host.StartAsync(token);
+        try
+        {
+            await blockingFetcher.FirstFetchStarted.WaitAsync(token);
+            var claimedNextFetch = await ReadNextFetchAtAsync(source, "fixture-rss", token);
+            Assert.True(claimedNextFetch >= startedAt + TimeSpan.FromSeconds(55));
+
+            await using var scope = host.Services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IFeedSourceStore>();
+            var reclaimedEarly = await store.ClaimDueAsync(
+                startedAt + TimeSpan.FromSeconds(20),
+                batchSize: 4,
+                TimeSpan.FromSeconds(60),
+                token);
+            Assert.Empty(reclaimedEarly);
+        }
+        finally
+        {
+            blockingFetcher.Release();
+            await host.StopAsync(token);
+        }
+    }
+
+    private WebApplication BuildHost(
+        Uri feedUrl,
+        bool allowPrivateAddresses,
+        IReadOnlyDictionary<string, string?>? extraSettings = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
         {
@@ -169,6 +266,13 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
             ["Ingestion:Sources:0:ExcerptPermitted"] = "true",
             ["Ingestion:Sources:0:ExcerptMaxLength"] = "500",
         };
+        if (extraSettings is not null)
+        {
+            foreach (var entry in extraSettings)
+            {
+                settings[entry.Key] = entry.Value;
+            }
+        }
 
         return IngestionHost.Build(["--environment", Environments.Development], app =>
         {
@@ -181,6 +285,7 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
                 options.InboxRetryDelay = TimeSpan.FromMilliseconds(200);
             });
             app.Services.AddScoped<IIntegrationEventProcessor<FeedEntryDiscovered>, DiscoveredEntryRecorder>();
+            configureServices?.Invoke(app.Services);
         });
     }
 
@@ -272,6 +377,22 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
         }
     }
 
+    private static async Task<DateTimeOffset> ReadNextFetchAtAsync(NpgsqlDataSource source, string key, CancellationToken token)
+    {
+        var command = source.CreateCommand("SELECT next_fetch_at FROM ingestion.sources WHERE key = @key");
+        await using (command.ConfigureAwait(false))
+        {
+            command.Parameters.AddWithValue("key", key);
+            var raw = await command.ExecuteScalarAsync(token).ConfigureAwait(false);
+            return raw switch
+            {
+                DateTimeOffset dto => dto,
+                DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
+                _ => throw new InvalidOperationException($"Unexpected next_fetch_at value type: {raw?.GetType().FullName ?? "null"}."),
+            };
+        }
+    }
+
     private static async Task<List<string>> ReadDeliveredTracesAsync(NpgsqlDataSource source, CancellationToken token)
     {
         var traces = new List<string>();
@@ -354,6 +475,16 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
             var ifModifiedSince = context.Request.Headers.IfModifiedSince.ToString();
             state.RecordConditionalHeaders(ifNoneMatch, ifModifiedSince);
 
+            if (state.AbortMidBody)
+            {
+                context.Response.ContentType = "application/rss+xml; charset=utf-8";
+                context.Response.ContentLength = 4096;
+                await context.Response.WriteAsync("<?xml version=\"1.0\"?><rss><channel>", cancellationToken).ConfigureAwait(false);
+                await context.Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+                context.Abort();
+                return;
+            }
+
             if (state.StatusCode != StatusCodes.Status200OK)
             {
                 context.Response.StatusCode = state.StatusCode;
@@ -404,6 +535,8 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
         private string? _lastIfModifiedSince;
 
         public int StatusCode { get; set; } = StatusCodes.Status200OK;
+
+        public bool AbortMidBody { get; set; }
 
         public string Body
         {
@@ -519,6 +652,29 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
                 VALUES ({id}, {integrationEvent.SourceKey}, {integrationEvent.ExternalId}, {integrationEvent.Title}, {traceId})
                 """,
                 cancellationToken);
+        }
+    }
+
+    private sealed class ThrowingFeedFetcher : IFeedFetcher
+    {
+        public Task<FeedFetchResult> FetchAsync(FeedSource source, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Simulated unexpected fetcher exception.");
+    }
+
+    private sealed class BlockingFeedFetcher : IFeedFetcher
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task FirstFetchStarted => _started.Task;
+
+        public void Release() => _release.TrySetResult();
+
+        public async Task<FeedFetchResult> FetchAsync(FeedSource source, CancellationToken cancellationToken)
+        {
+            _started.TrySetResult();
+            await _release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return FeedFetchResult.NotModified(source.ETag, source.LastModified);
         }
     }
 }

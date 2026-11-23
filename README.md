@@ -105,7 +105,7 @@ Attribution is provided by the source name and the link to the original article 
 - **Recorded approval required**: every entry in `Ingestion:Sources` must declare `key` (unique lowercase kebab-case), `name`, `feedUrl`, `siteUrl`, `language` (`vi` or `en`), `pollIntervalMinutes` (15 to 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (an SPDX identifier, or `terms` when permission comes from written site terms), and `termsUrl`. Optional fields: `enabled` (default `true`), `excerptPermitted` (default `true`), and `excerptMaxLength` (default `500`). Start-up validation rejects any source missing `approvedOn`, `licence`, or `termsUrl`.
 - **Stopping a source**: set `enabled` to `false` or remove the source from configuration to stop polling without deleting stored source or seen-entry history.
 - **Polite polling and limits**: requests send `User-Agent: AriadnevFeed/<version> (+https://feed.ariadnev.com)` along with `If-None-Match` and `If-Modified-Since` from stored validators, use a 5-second connect timeout and 20-second total timeout, follow at most 3 `http`/`https` redirects, and enforce a 2 MiB response limit on decompressed bytes. Feeds that publish many items on the first poll enqueue one small event per valid entry while invalid entries are skipped and counted; the outbox publisher drains at its own pace. Failures apply exponential backoff `min(interval * 2^failures, 6 hours)`.
-- **Address guard**: the HTTP connect callback resolves the target host and refuses loopback, private, link-local, unique-local, and reserved IPv4/IPv6 addresses on the initial request and every redirect hop. `Ingestion:AllowPrivateAddresses` defaults to `false` and fails start-up if set to `true` outside `Development`.
+- **Address guard**: the feed fetcher connects directly (`UseProxy = false`) and ignores environment proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) so outbound traffic never bypasses address validation. The HTTP connect callback resolves the target host and refuses loopback, private, link-local, unique-local, and reserved IPv4/IPv6 addresses on the initial request and every redirect hop. `Ingestion:AllowPrivateAddresses` defaults to `false` and fails start-up if set to `true` outside `Development`.
 - **Metrics** (meter `AriadnevFeed.Ingestion`) and **traces** (activity source `AriadnevFeed.Ingestion`, span `poll feed source`):
   - `ariadnevfeed.ingestion.fetches` (counter, tag `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): new or changed entries enqueued.
@@ -120,15 +120,15 @@ Attribution is provided by the source name and the link to the original article 
 The API hosts an OpenID Connect provider under `/v1/` using OpenIddict and ASP.NET Core Identity (discovery at `/v1/.well-known/openid-configuration`, JWKS at `/v1/.well-known/jwks`, endpoints at `/v1/connect/{authorize,token,userinfo,revoke,endsession}` and `/v1/connect/github/callback`). The local sign-in cookie (`__Host-ariadnev-signin`) is `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, session-only, with a 30-minute absolute lifetime.
 
 - **Local browser rule**: `__Host-` cookies require `Secure`. Chromium and Firefox accept `Secure` cookies on `http://localhost`; Safari does not. Use Chromium or Firefox for local sign-in.
-- **Development sign-in (GitHub stand-in)**: starts a local GitHub stand-in server (Development only; the API refuses to start outside Development when any `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` override is set) that signs in a fixed development member without requiring a GitHub OAuth App:
+- **Development sign-in (GitHub stand-in)**: starts a local GitHub stand-in server (Development only; the API refuses to start outside Development when any `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` override is set) that signs in a fixed development member without requiring a GitHub OAuth App. The AppHost accepts POSIX environment variable aliases (`Parameters__web_client_secret` or `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters__github_client_id` or `GITHUB_OAUTH_CLIENT_ID`, and `Parameters__github_client_secret` or `GITHUB_OAUTH_CLIENT_SECRET`) whenever the corresponding `Parameters:*` setting or user secret is unset:
 
 ```bash
 ak secrets run \
-  --env Parameters__web-client-secret=ARIADNEV_WEB_CLIENT_SECRET \
+  --env ARIADNEV_WEB_CLIENT_SECRET=ARIADNEV_WEB_CLIENT_SECRET \
   -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
 ```
 
-- **Real GitHub sign-in**: load the vault credentials into the AppHost environment or user secrets without printing them:
+- **Real GitHub sign-in**: pass the vault credentials via POSIX environment variables (`ak secrets run --env ARIADNEV_WEB_CLIENT_SECRET=ARIADNEV_WEB_CLIENT_SECRET --env GITHUB_OAUTH_CLIENT_ID=GITHUB_OAUTH_CLIENT_ID --env GITHUB_OAUTH_CLIENT_SECRET=GITHUB_OAUTH_CLIENT_SECRET -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj`), or load them into user secrets without printing values:
 
 ```bash
 ak secrets run --env SECRET=ARIADNEV_WEB_CLIENT_SECRET -- \

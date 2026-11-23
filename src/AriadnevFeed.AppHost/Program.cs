@@ -1,8 +1,10 @@
+using AriadnevFeed.AppHost;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 
 var useGitHubStandIn = args.Contains("--github-stand-in", StringComparer.Ordinal);
 var builder = DistributedApplication.CreateBuilder(args);
+SecretParameterAliases.Apply(builder.Configuration, Environment.GetEnvironmentVariable);
 
 const string postgresImage = "pgvector/pgvector";
 const string postgresTag = "0.8.7-pg18";

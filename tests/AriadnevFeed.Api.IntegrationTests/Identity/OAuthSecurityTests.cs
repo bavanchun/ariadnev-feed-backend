@@ -1,8 +1,11 @@
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using AriadnevFeed.Api.Identity;
+using AriadnevFeed.Tests.GitHubStandIn;
 using AriadnevFeed.Tests.Support;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -89,7 +92,11 @@ public sealed class OAuthSecurityTests(PlatformContainers platform) : IClassFixt
         using var apiClient = host.CreateApiClient();
         using var standInHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
 
+        host.StandIn.State.CurrentUser = new GitHubStandInUser(441101, "end-session-user-a", "End Session User A", null);
         var signIn = await OAuthTestHelpers.CompleteSignInFlowAsync(apiClient, standInHttp, host.WebClientSecret, cancellationToken: token);
+
+        host.StandIn.State.CurrentUser = new GitHubStandInUser(441102, "end-session-user-b", "End Session User B", null);
+        var otherSignIn = await OAuthTestHelpers.CompleteSignInFlowAsync(apiClient, standInHttp, host.WebClientSecret, prompt: "login", cancellationToken: token);
 
         // No hint -> 400 Problem, cookie untouched
         await AssertEndSessionRejectedWithoutClearingCookieAsync(
@@ -102,30 +109,51 @@ public sealed class OAuthSecurityTests(PlatformContainers platform) : IClassFixt
         await AssertEndSessionRejectedWithoutClearingCookieAsync(
             apiClient,
             signIn.Cookies,
-            QueryHelpers.AddQueryString("/v1/connect/endsession", new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["id_token_hint"] = CreateForgedIdToken(),
-                ["post_logout_redirect_uri"] = IdentityTestHost.PostLogoutRedirectUri,
-            }),
+            BuildEndSessionUrl(CreateForgedIdToken(), IdentityTestHost.PostLogoutRedirectUri),
             token);
 
         // Unregistered post_logout_redirect_uri -> 400 Problem, cookie untouched
         await AssertEndSessionRejectedWithoutClearingCookieAsync(
             apiClient,
             signIn.Cookies,
-            QueryHelpers.AddQueryString("/v1/connect/endsession", new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["id_token_hint"] = signIn.IdToken,
-                ["post_logout_redirect_uri"] = "https://evil.example/",
-            }),
+            BuildEndSessionUrl(signIn.IdToken!, "https://evil.example/"),
             token);
 
-        // Valid fresh ID token -> signs out cookie and redirects to registered post_logout_redirect_uri
+        // Another user's valid ID token -> redirects without clearing the victim's sign-in cookie
+        await AssertEndSessionPreservesCookieAndRedirectsAsync(apiClient, signIn.Cookies, otherSignIn.IdToken!, token);
+
+        // Valid ID token with no cookie present -> redirects cleanly without emitting a sign-out cookie
+        await AssertEndSessionPreservesCookieAndRedirectsAsync(apiClient, new Dictionary<string, string>(StringComparer.Ordinal), signIn.IdToken!, token);
+
+        // Valid fresh ID token for the cookie's subject -> signs out cookie and redirects
         await AssertEndSessionClearsCookieAndRedirectsAsync(apiClient, signIn.Cookies, signIn.IdToken!, token);
 
-        // Expired ID token (10 minutes past exp, beyond 5-min clock skew) -> still accepted, clears cookie!
+        // Expired ID token (10 minutes past exp, beyond 5-min clock skew) for the cookie's subject -> still accepted and clears cookie
         var expiredIdToken = CreateExpiredSignedIdToken(host, signIn.IdToken!);
         await AssertEndSessionClearsCookieAndRedirectsAsync(apiClient, signIn.Cookies, expiredIdToken, token);
+    }
+
+    private static string BuildEndSessionUrl(string idTokenHint, string postLogoutRedirectUri) =>
+        QueryHelpers.AddQueryString("/v1/connect/endsession", new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["id_token_hint"] = idTokenHint,
+            ["post_logout_redirect_uri"] = postLogoutRedirectUri,
+        });
+
+    private static async Task AssertEndSessionPreservesCookieAndRedirectsAsync(
+        HttpClient apiClient,
+        IDictionary<string, string> cookies,
+        string idTokenHint,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildEndSessionUrl(idTokenHint, IdentityTestHost.PostLogoutRedirectUri));
+        OAuthTestHelpers.ApplyCookies(request, cookies);
+        using var response = await apiClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(IdentityTestHost.PostLogoutRedirectUri, response.Headers.Location?.AbsoluteUri);
+        AssertCookieNotCleared(response);
     }
 
     private static async Task AssertEndSessionClearsCookieAndRedirectsAsync(
@@ -136,11 +164,7 @@ public sealed class OAuthSecurityTests(PlatformContainers platform) : IClassFixt
     {
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
-            QueryHelpers.AddQueryString("/v1/connect/endsession", new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["id_token_hint"] = idTokenHint,
-                ["post_logout_redirect_uri"] = IdentityTestHost.PostLogoutRedirectUri,
-            }));
+            BuildEndSessionUrl(idTokenHint, IdentityTestHost.PostLogoutRedirectUri));
         OAuthTestHelpers.ApplyCookies(request, cookies);
         using var response = await apiClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
@@ -223,6 +247,127 @@ public sealed class OAuthSecurityTests(PlatformContainers platform) : IClassFixt
 
         var exception = Assert.Throws<InvalidOperationException>(() => _ = factory.CreateClient());
         Assert.Contains("Identity:UseEphemeralKeys", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("/v1/")]
+    [InlineData("http://feed.ariadnev.com/v1/")]
+    [InlineData("https://feed.ariadnev.com/")]
+    [InlineData("https://feed.ariadnev.com/v1")]
+    [InlineData("https://feed.ariadnev.com/v1/?extra=1")]
+    [InlineData("https://feed.ariadnev.com/not-v1/")]
+    public void ProductionRefusesStartupWhenIssuerIsMissingOrInvalid(string issuer)
+    {
+        var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
+        {
+            ["Identity:Issuer"] = issuer,
+            ["Identity:Clients:Web:ClientSecret"] = "prod-test-" + Guid.NewGuid().ToString("N"),
+        };
+
+        using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
+        {
+            host.UseEnvironment(Environments.Production);
+            host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => _ = factory.CreateClient());
+        Assert.Contains("Identity:Issuer", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProductionAcceptsValidHttpsIssuerWithV1SuffixWhenCertificatesAreConfigured()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var certDir = Path.Combine(Path.GetTempPath(), $"ariadnev-prod-certs-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(certDir);
+        try
+        {
+            var password = Guid.NewGuid().ToString("N");
+            var signingPath = WriteTestPkcs12Certificate(certDir, "signing.pfx", "CN=Test Signing", X509KeyUsageFlags.DigitalSignature, password);
+            var encryptionPath = WriteTestPkcs12Certificate(certDir, "encryption.pfx", "CN=Test Encryption", X509KeyUsageFlags.KeyEncipherment, password);
+
+            var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
+            {
+                ["Identity:Issuer"] = "https://feed.ariadnev.com/v1/",
+                ["Identity:SigningCertificate:Path"] = signingPath,
+                ["Identity:SigningCertificate:Password"] = password,
+                ["Identity:EncryptionCertificate:Path"] = encryptionPath,
+                ["Identity:EncryptionCertificate:Password"] = password,
+                ["Identity:Clients:Web:ClientSecret"] = "prod-test-" + Guid.NewGuid().ToString("N"),
+            };
+
+            await using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
+            {
+                host.UseEnvironment(Environments.Production);
+                host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+            });
+
+            using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://feed.ariadnev.com/"),
+            });
+            using var discovery = await client.GetAsync("/v1/.well-known/openid-configuration", token);
+            Assert.Equal(HttpStatusCode.OK, discovery.StatusCode);
+
+            using var doc = JsonDocument.Parse(await discovery.Content.ReadAsStringAsync(token));
+            Assert.Equal("https://feed.ariadnev.com/v1/", doc.RootElement.GetProperty("issuer").GetString());
+        }
+        finally
+        {
+            Directory.Delete(certDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("Identity:AuthorizationCodeLifetime", "00:00:05")]
+    [InlineData("Identity:RefreshTokenReuseLeeway", "00:00:01")]
+    public void ProductionRefusesStartupWhenTestLifetimeOverrideIsConfigured(string settingKey, string settingValue)
+    {
+        var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
+        {
+            ["Identity:Issuer"] = "https://feed.ariadnev.com/v1/",
+            ["Identity:Clients:Web:ClientSecret"] = "prod-test-" + Guid.NewGuid().ToString("N"),
+            [settingKey] = settingValue,
+        };
+
+        using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
+        {
+            host.UseEnvironment(Environments.Production);
+            host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => _ = factory.CreateClient());
+        Assert.Contains(settingKey, exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Identity:Clients:Web:RedirectUris:0", "/relative/callback", "Identity:Clients:Web:RedirectUris")]
+    [InlineData("Identity:Clients:Web:RedirectUris:0", "://invalid-uri", "Identity:Clients:Web:RedirectUris")]
+    [InlineData("Identity:Clients:Web:PostLogoutRedirectUris:0", "/relative/logout", "Identity:Clients:Web:PostLogoutRedirectUris")]
+    [InlineData("Identity:Clients:Web:PostLogoutRedirectUris:0", "not a valid uri", "Identity:Clients:Web:PostLogoutRedirectUris")]
+    public void StartupFailsWhenConfiguredWebClientRedirectUriIsInvalid(
+        string settingKey,
+        string settingValue,
+        string expectedSettingName)
+    {
+        var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
+        {
+            ["Identity:Issuer"] = IdentityTestHost.Issuer,
+            ["Identity:UseEphemeralKeys"] = "true",
+            ["Identity:Clients:Web:ClientSecret"] = "dev-test-" + Guid.NewGuid().ToString("N"),
+            [settingKey] = settingValue,
+        };
+
+        using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
+        {
+            host.UseEnvironment(Environments.Development);
+            host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => _ = factory.CreateClient());
+        Assert.Contains(expectedSettingName, exception.Message, StringComparison.Ordinal);
     }
 
     private static async Task AssertAuthorizeErrorAsync(
@@ -314,12 +459,34 @@ public sealed class OAuthSecurityTests(PlatformContainers platform) : IClassFixt
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         Assert.Null(response.Headers.Location);
+        AssertCookieNotCleared(response);
+    }
+
+    private static void AssertCookieNotCleared(HttpResponseMessage response)
+    {
         if (response.Headers.TryGetValues("Set-Cookie", out var setCookies))
         {
             Assert.DoesNotContain(
                 setCookies,
                 header => header.StartsWith(IdentityOptions.SignInCookieName + "=", StringComparison.Ordinal));
         }
+    }
+
+    private static string WriteTestPkcs12Certificate(
+        string directory,
+        string fileName,
+        string subjectName,
+        X509KeyUsageFlags usage,
+        string password)
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest(subjectName, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(usage, critical: true));
+        var now = DateTimeOffset.UtcNow;
+        using var cert = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(1));
+        var path = Path.Combine(directory, fileName);
+        File.WriteAllBytes(path, cert.Export(X509ContentType.Pkcs12, password));
+        return path;
     }
 
     private static void AssertCookieCleared(HttpResponseMessage response)

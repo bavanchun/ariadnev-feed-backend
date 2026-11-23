@@ -44,6 +44,7 @@ public static class IngestionServices
                     ConnectTimeout = opts.ConnectTimeout,
                     PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                     UseCookies = false,
+                    UseProxy = false,
                     ConnectCallback = (context, cancellationToken) =>
                         AddressGuard.ConnectAsync(context, allowPrivateAddresses, cancellationToken),
                 };
