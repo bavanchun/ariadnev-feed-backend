@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using AriadnevFeed.Application.Ingestion;
@@ -23,6 +24,10 @@ namespace AriadnevFeed.Ingestion.IntegrationTests.Ingestion;
 public sealed class HttpFeedFetcherIntegrationTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 23, 12, 0, 0, TimeSpan.Zero);
+
+    private static readonly byte[] TruncatedRssHttpResponse =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/rss+xml; charset=utf-8\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n<?xml version=\"1.0\"?><rss><channel>"u8
+            .ToArray();
 
     [Theory]
     [InlineData("127.0.0.1", false)]
@@ -416,6 +421,40 @@ public sealed class HttpFeedFetcherIntegrationTests
     }
 
     [Fact]
+    public async Task MapsPreHeaderTcpResetAndGracefulMidBodyTruncationToTransportFailure()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var provider = BuildIngestionProvider(allowPrivateAddresses: true);
+        var fetcher = provider.GetRequiredService<IFeedFetcher>();
+
+        await using var resetFetch = await FetchFromSingleConnectionTcpServerAsync(fetcher, ResetBeforeHeadersAsync, token);
+        Assert.Equal(FeedFetchOutcome.Failed, resetFetch.Outcome);
+        Assert.Equal(FetchFailureKind.Transport, resetFetch.FailureKind);
+
+        await using var truncatedFetch = await FetchFromSingleConnectionTcpServerAsync(fetcher, TruncateMidBodyAsync, token);
+        Assert.Equal(FeedFetchOutcome.Failed, truncatedFetch.Outcome);
+        Assert.Equal(FetchFailureKind.Transport, truncatedFetch.FailureKind);
+    }
+
+    [Fact]
+    public async Task MapsConnectionRefusedToTransportFailure()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        var feedUri = new UriBuilder(Uri.UriSchemeHttp, "127.0.0.1", port, "/feed.xml").Uri;
+        await using var provider = BuildIngestionProvider(allowPrivateAddresses: true);
+        var fetcher = provider.GetRequiredService<IFeedFetcher>();
+
+        await using var result = await fetcher.FetchAsync(CreateSource(feedUri), token);
+        Assert.Equal(FeedFetchOutcome.Failed, result.Outcome);
+        Assert.Equal(FetchFailureKind.Transport, result.FailureKind);
+    }
+
+    [Fact]
     public async Task ParserSkipsOversizedLinksAndHashesOversizedExternalIdsWithoutFailingBatch()
     {
         var oversizedLink = "https://example.com/posts/" + new string('a', SourceEntry.MaxOriginalUrlLength);
@@ -502,6 +541,120 @@ public sealed class HttpFeedFetcherIntegrationTests
         mapRoutes(app);
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
         return new FixtureServer(app);
+    }
+
+    private static async Task<FeedFetchResult> FetchFromSingleConnectionTcpServerAsync(
+        IFeedFetcher fetcher,
+        Func<TcpClient, CancellationToken, Task> handleClientAsync,
+        CancellationToken cancellationToken)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var serverCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var serverTask = AcceptAndHandleSingleConnectionAsync(listener, handleClientAsync, serverCts.Token);
+        var feedUri = new UriBuilder(Uri.UriSchemeHttp, "127.0.0.1", endpoint.Port, "/feed.xml").Uri;
+
+        FeedFetchResult? result = null;
+        try
+        {
+            result = await fetcher
+                .FetchAsync(CreateSource(feedUri), cancellationToken)
+                .ConfigureAwait(false);
+            await serverTask.ConfigureAwait(false);
+            return result;
+        }
+        catch
+        {
+            if (result is not null)
+            {
+                await result.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await serverCts.CancelAsync().ConfigureAwait(false);
+            try
+            {
+                await serverTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+            }
+
+            throw;
+        }
+    }
+
+    private static async Task AcceptAndHandleSingleConnectionAsync(
+        TcpListener listener,
+        Func<TcpClient, CancellationToken, Task> handleClientAsync,
+        CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+        listener.Stop();
+        await handleClientAsync(client, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ResetBeforeHeadersAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        var stream = client.GetStream();
+        await using (stream.ConfigureAwait(false))
+        {
+            await ReadHttpRequestHeadersAsync(stream, cancellationToken).ConfigureAwait(false);
+            client.LingerState = new LingerOption(enable: true, seconds: 0);
+            client.Close();
+        }
+    }
+
+    private static async Task TruncateMidBodyAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        var stream = client.GetStream();
+        await using (stream.ConfigureAwait(false))
+        {
+            await ReadHttpRequestHeadersAsync(stream, cancellationToken).ConfigureAwait(false);
+            await stream.WriteAsync(TruncatedRssHttpResponse, cancellationToken).ConfigureAwait(false);
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            client.Client.Shutdown(SocketShutdown.Send);
+        }
+    }
+
+    private static async Task ReadHttpRequestHeadersAsync(NetworkStream stream, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[1024];
+        var matched = 0;
+
+        while (matched < 4)
+        {
+            var bytesRead = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (bytesRead == 0)
+            {
+                break;
+            }
+
+            matched = AdvanceHeaderTerminatorMatch(buffer.AsSpan(0, bytesRead), matched);
+        }
+    }
+
+    private static int AdvanceHeaderTerminatorMatch(ReadOnlySpan<byte> chunk, int matched)
+    {
+        ReadOnlySpan<byte> terminator = "\r\n\r\n"u8;
+
+        foreach (var value in chunk)
+        {
+            if (value == terminator[matched])
+            {
+                matched++;
+                if (matched == terminator.Length)
+                {
+                    return matched;
+                }
+            }
+            else
+            {
+                matched = value == terminator[0] ? 1 : 0;
+            }
+        }
+
+        return matched;
     }
 
     private sealed class FixtureServer(WebApplication app) : IAsyncDisposable
