@@ -61,9 +61,13 @@ internal sealed class HttpFeedFetcher(HttpClient httpClient, IOptions<IngestionO
         {
             return FeedFetchResult.Failed(FetchFailureKind.Timeout);
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException exception) when (exception.StatusCode is not null)
         {
             return FeedFetchResult.Failed(FetchFailureKind.HttpStatus);
+        }
+        catch (HttpRequestException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return FeedFetchResult.Failed(FetchFailureKind.Transport);
         }
         catch (IOException) when (!cancellationToken.IsCancellationRequested)
         {
