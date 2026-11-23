@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using AriadnevFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -24,6 +25,32 @@ internal sealed partial class InboxConsumer(
 
     private readonly Dictionary<string, IEventDelivery> _handlers = deliveries.ToDictionary(
         delivery => delivery.EventName, StringComparer.Ordinal);
+
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var connection = await broker.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using (connection.ConfigureAwait(false))
+            {
+                var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                await using (channel.ConfigureAwait(false))
+                {
+                    await BrokerQueues.DeclareAsync(channel, options.Value.InboxRetryDelay, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            LogConsumerFailure(logger, exception.GetType().Name);
+        }
+
+        await base.StartAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -142,22 +169,19 @@ internal sealed partial class InboxConsumer(
         {
             var services = scope.ServiceProvider;
             var database = services.GetRequiredService<PlatformDbContext>();
-            var transaction = await database.Database.BeginTransactionAsync(stoppingToken).ConfigureAwait(false);
-            await using (transaction.ConfigureAwait(false))
+            var unitOfWork = services.GetRequiredService<UnitOfWork>();
+            await unitOfWork.ExecuteAsync(async token =>
             {
                 var inserted = await database.Database.ExecuteSqlInterpolatedAsync(
                     $"""
                      INSERT INTO platform.inbox_messages (id, processed_at) VALUES ({id}, {clock.GetUtcNow()})
                      ON CONFLICT (id) DO NOTHING
-                     """, stoppingToken).ConfigureAwait(false);
+                     """, token).ConfigureAwait(false);
                 if (inserted > 0)
                 {
-                    await handler.HandleAsync(services, integrationEvent, stoppingToken).ConfigureAwait(false);
-                    await database.SaveChangesAsync(stoppingToken).ConfigureAwait(false);
+                    await handler.HandleAsync(services, integrationEvent, token).ConfigureAwait(false);
                 }
-
-                await transaction.CommitAsync(stoppingToken).ConfigureAwait(false);
-            }
+            }, stoppingToken).ConfigureAwait(false);
         }
     }
 
