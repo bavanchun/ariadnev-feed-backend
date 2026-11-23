@@ -120,24 +120,50 @@ Attribution is provided by the source name and the link to the original article 
 The API hosts an OpenID Connect provider under `/v1/` using OpenIddict and ASP.NET Core Identity (discovery at `/v1/.well-known/openid-configuration`, JWKS at `/v1/.well-known/jwks`, endpoints at `/v1/connect/{authorize,token,userinfo,revoke,endsession}` and `/v1/connect/github/callback`). The local sign-in cookie (`__Host-ariadnev-signin`) is `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, session-only, with a 30-minute absolute lifetime.
 
 - **Local browser rule**: `__Host-` cookies require `Secure`. Chromium and Firefox accept `Secure` cookies on `http://localhost`; Safari does not. Use Chromium or Firefox for local sign-in.
-- **Development sign-in (GitHub stand-in)**: starts a local GitHub stand-in server (Development only; the API refuses to start outside Development when any `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` override is set) that signs in a fixed development member without requiring a GitHub OAuth App. The AppHost accepts POSIX environment variable aliases (`Parameters__web_client_secret` or `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters__github_client_id` or `GITHUB_OAUTH_CLIENT_ID`, and `Parameters__github_client_secret` or `GITHUB_OAUTH_CLIENT_SECRET`) whenever the corresponding `Parameters:*` setting or user secret is unset:
+- **Never use production credentials with the local AppHost**: deployed and production environments use their own dedicated OAuth and client credentials that are never entered on a development machine. Use only disposable local or development credentials with the AppHost.
+- **Supplying credentials via shell-exported environment variables**: `SecretParameterAliases` maps POSIX environment variables onto the AppHost parameters (`Parameters:web-client-secret` from `Parameters__web_client_secret` or `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` from `Parameters__github_client_id` or `GITHUB_OAUTH_CLIENT_ID`, and `Parameters:github-client-secret` from `Parameters__github_client_secret` or `GITHUB_OAUTH_CLIENT_SECRET`) whenever the corresponding `Parameters:*` setting is unset. Export the required variables silently in your own interactive shell before starting Aspire. **Never type secret values into the Aspire dashboard parameter prompt**, because the dashboard prompt persists entered values on disk.
+- **Development sign-in (GitHub stand-in)**: starts a local GitHub stand-in server (Development only; the API refuses to start outside Development when any `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` override is set) that signs in a fixed development member without requiring a GitHub OAuth App. Exporting `ARIADNEV_WEB_CLIENT_SECRET` (or `Parameters__web_client_secret`) silently in your interactive shell and passing `-- --github-stand-in` starts the AppHost without a dashboard parameter prompt and without writing a `Parameters:web-client-secret` key under `~/.aspire/secrets/`:
 
 ```bash
-ak secrets run \
-  --env ARIADNEV_WEB_CLIENT_SECRET=ARIADNEV_WEB_CLIENT_SECRET \
-  -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
 ```
 
-- **Real GitHub sign-in**: pass the vault credentials via POSIX environment variables (`ak secrets run --env ARIADNEV_WEB_CLIENT_SECRET=ARIADNEV_WEB_CLIENT_SECRET --env GITHUB_OAUTH_CLIENT_ID=GITHUB_OAUTH_CLIENT_ID --env GITHUB_OAUTH_CLIENT_SECRET=GITHUB_OAUTH_CLIENT_SECRET -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj`), or load them into user secrets without printing values:
+- **Real GitHub sign-in (local development OAuth App)**: export `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GITHUB_OAUTH_CLIENT_SECRET` (or the `Parameters__*` POSIX aliases mapped by `SecretParameterAliases`) silently in your interactive shell, then start the AppHost:
 
 ```bash
-ak secrets run --env SECRET=ARIADNEV_WEB_CLIENT_SECRET -- \
-  sh -c 'dotnet user-secrets set "Parameters:web-client-secret" "$SECRET" --project src/AriadnevFeed.AppHost'
-ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_ID -- \
-  sh -c 'dotnet user-secrets set "Parameters:github-client-id" "$SECRET" --project src/AriadnevFeed.AppHost'
-ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_SECRET -- \
-  sh -c 'dotnet user-secrets set "Parameters:github-client-secret" "$SECRET" --project src/AriadnevFeed.AppHost'
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+IFS= read -r -s GITHUB_OAUTH_CLIENT_ID && export GITHUB_OAUTH_CLIENT_ID
+IFS= read -r -s GITHUB_OAUTH_CLIENT_SECRET && export GITHUB_OAUTH_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
+
+- **Local disk persistence and cleanup**: Aspire keeps plain copies on disk in two locations:
+  - `~/.aspire/secrets/apphost-*/` stores any parameter values entered into the Aspire dashboard prompt.
+  - `~/.aspire/dashboard/runs/*/dashboard.db` stores every resource's unmasked environment variables.
+  - After any local run using real credentials, stop the AppHost first, then remove only run folders under `~/.aspire/dashboard/runs/` containing an `AriadnevFeed-*` marker and any `~/.aspire/secrets/apphost-*/` folder holding this AppHost's `Parameters:*` keys (without printing values), leaving unrelated Aspire projects untouched:
+
+```bash
+aspire stop --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
+python3 -c '
+import json, pathlib, shutil
+home = pathlib.Path.home()
+for marker in (home / ".aspire/dashboard/runs").glob("*/AriadnevFeed-*"):
+    shutil.rmtree(marker.parent, ignore_errors=True)
+keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret"}
+for folder in (home / ".aspire/secrets").glob("apphost-*"):
+    for f in folder.glob("*.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and keys.intersection(data):
+            shutil.rmtree(folder, ignore_errors=True)
+            break
+'
+```
+
+- **HTTP `Basic` client authentication (`client_secret_basic`)**: per RFC 6749 section 2.3.1, callers authenticating to `/v1/connect/token` or `/v1/connect/revoke` with HTTP `Basic` authentication must percent-encode both `client_id` and `client_secret` (for example, `+` as `%2B` and `%` as `%25`) before joining them with `:` and Base64-encoding.
 
 ## API
 
