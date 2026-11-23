@@ -1,0 +1,10 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>bavanchun/ariadnev-feed//renovate/default.json"
+  ],
+  "enabledManagers": [
+    "nuget",
+    "github-actions"
+  ]
+}
