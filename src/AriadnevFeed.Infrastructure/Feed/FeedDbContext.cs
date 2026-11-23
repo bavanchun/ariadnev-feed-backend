@@ -1,3 +1,4 @@
+using AriadnevFeed.Domain;
 using AriadnevFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -23,7 +24,7 @@ public sealed class FeedDbContext(DbContextOptions<FeedDbContext> options)
             table.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
             table.Property(row => row.Key).HasColumnName("key").HasMaxLength(100).IsRequired();
             table.Property(row => row.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
-            table.Property(row => row.SiteUrl).HasColumnName("site_url").HasMaxLength(2048).IsRequired();
+            table.Property(row => row.SiteUrl).HasColumnName("site_url").HasMaxLength(FeedEntryLimits.MaxOriginalUrlLength).IsRequired();
             table.Property(row => row.UpdatedAt).HasColumnName("updated_at").IsRequired();
         });
 
@@ -33,14 +34,14 @@ public sealed class FeedDbContext(DbContextOptions<FeedDbContext> options)
             table.HasKey(row => row.Id);
             table.Property(row => row.Id).HasColumnName("id").ValueGeneratedNever();
             table.Property(row => row.SourceId).HasColumnName("source_id").IsRequired();
-            table.Property(row => row.ExternalId).HasColumnName("external_id").HasMaxLength(1024).IsRequired();
-            table.Property(row => row.Title).HasColumnName("title").HasMaxLength(500).IsRequired();
-            table.Property(row => row.OriginalUrl).HasColumnName("original_url").HasMaxLength(2048).IsRequired();
-            table.Property(row => row.Excerpt).HasColumnName("excerpt").HasMaxLength(500);
+            table.Property(row => row.ExternalId).HasColumnName("external_id").HasMaxLength(FeedEntryLimits.MaxExternalIdLength).IsRequired();
+            table.Property(row => row.Title).HasColumnName("title").HasMaxLength(FeedEntryLimits.MaxTitleLength).IsRequired();
+            table.Property(row => row.OriginalUrl).HasColumnName("original_url").HasMaxLength(FeedEntryLimits.MaxOriginalUrlLength).IsRequired();
+            table.Property(row => row.Excerpt).HasColumnName("excerpt").HasMaxLength(FeedEntryLimits.MaxExcerptLength);
             table.Property(row => row.Language).HasColumnName("language").HasMaxLength(8).IsRequired();
             table.Property(row => row.PublishedAt).HasColumnName("published_at");
             table.Property(row => row.ListedAt).HasColumnName("listed_at").IsRequired();
-            table.Property(row => row.ContentHash).HasColumnName("content_hash").HasMaxLength(64).IsRequired();
+            table.Property(row => row.ContentHash).HasColumnName("content_hash").HasMaxLength(FeedEntryLimits.MaxContentHashLength).IsRequired();
             table.Property(row => row.ObservedAt).HasColumnName("observed_at").IsRequired();
             table.Property(row => row.CreatedAt).HasColumnName("created_at").IsRequired();
             table.Property(row => row.UpdatedAt).HasColumnName("updated_at").IsRequired();

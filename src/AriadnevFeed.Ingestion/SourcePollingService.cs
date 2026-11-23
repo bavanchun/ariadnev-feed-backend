@@ -78,6 +78,7 @@ internal sealed partial class SourcePollingService(
     private async Task PollDueSourcesAsync(IngestionOptions settings, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
+        var leaseDuration = ComputeClaimLeaseDuration(settings);
         IReadOnlyList<FeedSource> dueSources;
 
         var claimScope = scopeFactory.CreateAsyncScope();
@@ -85,7 +86,7 @@ internal sealed partial class SourcePollingService(
         {
             var store = claimScope.ServiceProvider.GetRequiredService<IFeedSourceStore>();
             dueSources = await store
-                .ClaimDueAsync(now, settings.BatchSize, settings.FetchTimeout, cancellationToken)
+                .ClaimDueAsync(now, settings.BatchSize, leaseDuration, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -98,6 +99,12 @@ internal sealed partial class SourcePollingService(
 
             await PollSourceAsync(source, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    internal static TimeSpan ComputeClaimLeaseDuration(IngestionOptions settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.FetchTimeout * settings.BatchSize;
     }
 
     private async Task PollSourceAsync(FeedSource source, CancellationToken cancellationToken)
@@ -130,6 +137,33 @@ internal sealed partial class SourcePollingService(
         {
             activity?.SetStatus(ActivityStatusCode.Error, exception.GetType().Name);
             LogSourcePollError(logger, source.Key, exception);
+            await TryRecordUnexpectedFailureAsync(source, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task TryRecordUnexpectedFailureAsync(FeedSource source, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var failureScope = scopeFactory.CreateAsyncScope();
+            await using (failureScope.ConfigureAwait(false))
+            {
+                var dispatcher = failureScope.ServiceProvider.GetRequiredService<Dispatcher>();
+                await dispatcher
+                    .SendAsync(
+                        new RecordFetchFailure(source.Id, FetchFailureKind.Transport, clock.GetUtcNow()),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                IngestionTelemetry.RecordFetchOutcome(IngestionTelemetry.OutcomeFailed);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception recordingException)
+        {
+            LogFailureRecordingError(logger, source.Key, recordingException);
         }
     }
 
@@ -225,4 +259,7 @@ internal sealed partial class SourcePollingService(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unexpected error polling feed source {SourceKey}")]
     private static partial void LogSourcePollError(ILogger logger, string sourceKey, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to record fetch failure backoff for feed source {SourceKey}")]
+    private static partial void LogFailureRecordingError(ILogger logger, string sourceKey, Exception exception);
 }

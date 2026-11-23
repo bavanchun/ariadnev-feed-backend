@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using AriadnevFeed.Application.Ingestion;
 using AriadnevFeed.Domain.Ingestion;
@@ -13,6 +14,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace AriadnevFeed.Ingestion.IntegrationTests.Ingestion;
@@ -25,6 +28,9 @@ public sealed class HttpFeedFetcherIntegrationTests
     [InlineData("127.0.0.1", false)]
     [InlineData("10.0.0.1", false)]
     [InlineData("172.16.0.1", false)]
+    [InlineData("192.88.99.0", false)]
+    [InlineData("192.88.99.1", false)]
+    [InlineData("192.88.99.255", false)]
     [InlineData("192.168.1.1", false)]
     [InlineData("169.254.169.254", false)]
     [InlineData("100.64.0.1", false)]
@@ -37,7 +43,10 @@ public sealed class HttpFeedFetcherIntegrationTests
     [InlineData("::ffff:127.0.0.1", false)]
     [InlineData("::ffff:10.0.0.5", false)]
     [InlineData("::ffff:169.254.169.254", false)]
+    [InlineData("::ffff:192.88.99.1", false)]
     [InlineData("64:ff9b::127.0.0.1", false)]
+    [InlineData("192.88.98.1", true)]
+    [InlineData("192.88.100.1", true)]
     [InlineData("93.184.216.34", true)]
     [InlineData("2606:2800:220:1:248:1893:25c8:1946", true)]
     public void AddressGuardClassifiesPublicAndNonPublicAddresses(string ip, bool expectedPublic)
@@ -301,6 +310,10 @@ public sealed class HttpFeedFetcherIntegrationTests
         Assert.Equal(FetchFailureKind.BlockedAddress, fileSchemeResult.FailureKind);
     }
 
+    // The direct-loopback assertion above exercises the production handler from AddIngestionModule.
+    // To verify redirect-hop blocking against local fixture servers, this test-only handler allows
+    // loopback connections strictly to the origin server port while keeping the guard enforced for
+    // every redirect target.
     private static ServiceProvider BuildRedirectGuardProvider(int allowedOriginPort) =>
         BuildIngestionProvider(allowPrivateAddresses: false, services =>
         {
@@ -343,6 +356,107 @@ public sealed class HttpFeedFetcherIntegrationTests
         await using var errorFetch = await fetcher.FetchAsync(CreateSource(server.Url("/error.xml")), token);
         Assert.Equal(FeedFetchOutcome.Failed, errorFetch.Outcome);
         Assert.Equal(FetchFailureKind.HttpStatus, errorFetch.FailureKind);
+    }
+
+    [Fact]
+    public async Task ConfiguredFeedFetcherHandlerDisablesEnvironmentProxy()
+    {
+        await using var provider = BuildIngestionProvider(allowPrivateAddresses: false);
+        var factoryOptions = provider
+            .GetRequiredService<IOptionsMonitor<HttpClientFactoryOptions>>()
+            .Get(nameof(IFeedFetcher));
+        var builder = new TestHttpMessageHandlerBuilder(provider, nameof(IFeedFetcher));
+
+        foreach (var action in factoryOptions.HttpMessageHandlerBuilderActions)
+        {
+            action(builder);
+        }
+
+        using var handler = Assert.IsType<SocketsHttpHandler>(builder.PrimaryHandler);
+        Assert.False(handler.UseProxy);
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+        Assert.NotNull(handler.ConnectCallback);
+    }
+
+    [Fact]
+    public async Task MapsMidBodyConnectionResetAndCorruptCompressedBodyToTransportFailure()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var invalidGzipPayload = "not-a-valid-gzip-stream"u8.ToArray();
+
+        await using var server = await StartFixtureServerAsync(app =>
+        {
+            app.MapGet("/abort-mid-body.xml", async context =>
+            {
+                context.Response.ContentType = "application/rss+xml; charset=utf-8";
+                context.Response.ContentLength = 4096;
+                await context.Response.WriteAsync("<?xml version=\"1.0\"?><rss><channel>", token).ConfigureAwait(false);
+                await context.Response.Body.FlushAsync(token).ConfigureAwait(false);
+                context.Abort();
+            });
+            app.MapGet("/corrupt-gzip.xml", async context =>
+            {
+                context.Response.Headers.ContentEncoding = "gzip";
+                context.Response.ContentLength = invalidGzipPayload.Length;
+                await context.Response.Body.WriteAsync(invalidGzipPayload, token).ConfigureAwait(false);
+            });
+        }, token);
+
+        await using var provider = BuildIngestionProvider(allowPrivateAddresses: true);
+        var fetcher = provider.GetRequiredService<IFeedFetcher>();
+
+        await using var resetFetch = await fetcher.FetchAsync(CreateSource(server.Url("/abort-mid-body.xml")), token);
+        Assert.Equal(FeedFetchOutcome.Failed, resetFetch.Outcome);
+        Assert.Equal(FetchFailureKind.Transport, resetFetch.FailureKind);
+
+        await using var corruptFetch = await fetcher.FetchAsync(CreateSource(server.Url("/corrupt-gzip.xml")), token);
+        Assert.Equal(FeedFetchOutcome.Failed, corruptFetch.Outcome);
+        Assert.Equal(FetchFailureKind.Transport, corruptFetch.FailureKind);
+    }
+
+    [Fact]
+    public async Task ParserSkipsOversizedLinksAndHashesOversizedExternalIdsWithoutFailingBatch()
+    {
+        var oversizedLink = "https://example.com/posts/" + new string('a', SourceEntry.MaxOriginalUrlLength);
+        var oversizedGuid = new string('x', SourceEntry.MaxExternalIdLength + 1);
+        var expectedGuidHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(oversizedGuid)));
+
+        var rss = $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <rss version="2.0">
+              <channel>
+                <title>Bounds Feed</title>
+                <link>https://example.com/</link>
+                <item>
+                  <guid>normal-1</guid>
+                  <title>Normal Entry</title>
+                  <link>https://example.com/posts/normal-1</link>
+                </item>
+                <item>
+                  <guid>oversized-link-item</guid>
+                  <title>Oversized Link Entry</title>
+                  <link>{oversizedLink}</link>
+                </item>
+                <item>
+                  <guid>{oversizedGuid}</guid>
+                  <title>Oversized Guid Entry</title>
+                  <link>https://example.com/posts/long-guid</link>
+                </item>
+              </channel>
+            </rss>
+            """;
+
+        await using var provider = BuildIngestionProvider(allowPrivateAddresses: true);
+        var parser = provider.GetRequiredService<IFeedParser>();
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(rss));
+
+        var parsed = parser.Parse(stream, CreateSource(new Uri("https://example.com/feed.xml")), Now);
+
+        Assert.Equal(2, parsed.Entries.Count);
+        Assert.Equal(1, parsed.SkippedCount);
+        Assert.Equal("normal-1", parsed.Entries[0].ExternalId);
+        Assert.Equal(expectedGuidHash, parsed.Entries[1].ExternalId);
     }
 
     private static ServiceProvider BuildIngestionProvider(
@@ -407,5 +521,14 @@ public sealed class HttpFeedFetcherIntegrationTests
         public string ApplicationName { get; set; } = "IngestionTests";
         public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class TestHttpMessageHandlerBuilder(IServiceProvider services, string name) : HttpMessageHandlerBuilder
+    {
+        public override string Name { get; set; } = name;
+        public override HttpMessageHandler PrimaryHandler { get; set; } = null!;
+        public override IList<DelegatingHandler> AdditionalHandlers { get; } = [];
+        public override IServiceProvider Services { get; } = services;
+        public override HttpMessageHandler Build() => PrimaryHandler;
     }
 }

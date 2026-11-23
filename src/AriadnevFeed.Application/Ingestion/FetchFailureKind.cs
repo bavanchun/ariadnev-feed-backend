@@ -7,4 +7,5 @@ public enum FetchFailureKind
     TooLarge,
     ParseError,
     BlockedAddress,
+    Transport,
 }

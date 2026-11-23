@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: e37ab546eb3352d609204c47a53f8ea8fc8b4026015f311cf77b9b9d6a0572ba
+source_sha256: 081d73a8ea2a446b160c03d84a3bbaa742f42fdcb390481160073ca6d2b75347
 ---
 
 # Backend AriadnevFeed
@@ -110,7 +110,7 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
 - **Yêu cầu ghi nhận phê duyệt**: mỗi mục trong `Ingestion:Sources` phải khai báo `key` (chuỗi kebab-case chữ thường duy nhất), `name`, `feedUrl`, `siteUrl`, `language` (`vi` hoặc `en`), `pollIntervalMinutes` (15 đến 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (mã SPDX, hoặc `terms` khi quyền sử dụng dựa trên điều khoản bằng văn bản của trang), và `termsUrl`. Các trường tùy chọn: `enabled` (mặc định `true`), `excerptPermitted` (mặc định `true`), và `excerptMaxLength` (mặc định `500`). Kiểm tra cấu hình khi khởi động sẽ từ chối mọi nguồn thiếu `approvedOn`, `licence`, hoặc `termsUrl`.
 - **Dừng một nguồn**: đặt `enabled` thành `false` hoặc xóa nguồn khỏi cấu hình để ngừng lấy dữ liệu mà không xóa lịch sử nguồn hay các mục đã ghi nhận.
 - **Lấy dữ liệu lịch sự và giới hạn**: các yêu cầu gửi `User-Agent: AriadnevFeed/<version> (+https://feed.ariadnev.com)` cùng `If-None-Match` và `If-Modified-Since` từ bộ xác thực đã lưu, áp dụng giới hạn kết nối 5 giây và tổng thời gian 20 giây, theo tối đa 3 chuyển hướng `http`/`https`, và giới hạn kích thước phản hồi 2 MiB tính trên dữ liệu đã giải nén. Với nguồn đăng nhiều bài ở lần lấy đầu tiên, mỗi mục hợp lệ tạo một sự kiện nhỏ trong khi các mục không hợp lệ bị bỏ qua và đếm lại; bộ phát outbox xử lý theo nhịp riêng. Khi lỗi, lịch thử lại áp dụng độ trễ lũy thừa `min(interval * 2^failures, 6 giờ)`.
-- **Bộ bảo vệ địa chỉ**: callback kết nối HTTP phân giải tên miền đích và từ chối mọi địa chỉ loopback, nội bộ (private), link-local, unique-local và dải dành riêng IPv4/IPv6 ở cả yêu cầu ban đầu lẫn mọi bước chuyển hướng. `Ingestion:AllowPrivateAddresses` mặc định là `false` và làm khởi động thất bại nếu bật `true` ngoài môi trường `Development`.
+- **Bộ bảo vệ địa chỉ**: bộ tải nguồn tin kết nối trực tiếp (`UseProxy = false`) và bỏ qua các biến môi trường proxy (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) để lưu lượng đi ra không bao giờ bỏ qua bước kiểm tra địa chỉ. Callback kết nối HTTP phân giải tên miền đích và từ chối mọi địa chỉ loopback, nội bộ (private), link-local, unique-local và dải dành riêng IPv4/IPv6 ở cả yêu cầu ban đầu lẫn mọi bước chuyển hướng. `Ingestion:AllowPrivateAddresses` mặc định là `false` và làm khởi động thất bại nếu bật `true` ngoài môi trường `Development`.
 - **Chỉ số đo lường** (meter `AriadnevFeed.Ingestion`) và **theo vết** (activity source `AriadnevFeed.Ingestion`, span `poll feed source`):
   - `ariadnevfeed.ingestion.fetches` (counter, thẻ `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): số mục mới hoặc đã thay đổi được đưa vào outbox.
@@ -125,15 +125,15 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
 API vận hành nhà cung cấp OpenID Connect dưới `/v1/` bằng OpenIddict và ASP.NET Core Identity (discovery tại `/v1/.well-known/openid-configuration`, JWKS tại `/v1/.well-known/jwks`, các endpoint tại `/v1/connect/{authorize,token,userinfo,revoke,endsession}` và `/v1/connect/github/callback`). Cookie đăng nhập cục bộ (`__Host-ariadnev-signin`) có thuộc tính `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, chỉ tồn tại theo phiên với thời hạn tuyệt đối 30 phút.
 
 - **Quy tắc trình duyệt ở máy local**: cookie có tiền tố `__Host-` yêu cầu `Secure`. Chromium và Firefox chấp nhận cookie `Secure` trên `http://localhost`; Safari thì không. Hãy dùng Chromium hoặc Firefox khi đăng nhập ở máy local.
-- **Đăng nhập phát triển (máy chủ giả lập GitHub)**: khởi động máy chủ giả lập GitHub cục bộ (chỉ dùng trong môi trường Development; API từ chối khởi động ngoài Development nếu có bất kỳ cấu hình ghi đè `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` nào) và đăng nhập một thành viên phát triển cố định mà không cần GitHub OAuth App:
+- **Đăng nhập phát triển (máy chủ giả lập GitHub)**: khởi động máy chủ giả lập GitHub cục bộ (chỉ dùng trong môi trường Development; API từ chối khởi động ngoài Development nếu có bất kỳ cấu hình ghi đè `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` nào) và đăng nhập một thành viên phát triển cố định mà không cần GitHub OAuth App. AppHost chấp nhận các bí danh biến môi trường hợp chuẩn POSIX (`Parameters__web_client_secret` hoặc `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters__github_client_id` hoặc `GITHUB_OAUTH_CLIENT_ID`, và `Parameters__github_client_secret` hoặc `GITHUB_OAUTH_CLIENT_SECRET`) khi cấu hình `Parameters:*` hoặc user secret tương ứng chưa được đặt:
 
 ```bash
 ak secrets run \
-  --env Parameters__web-client-secret=ARIADNEV_WEB_CLIENT_SECRET \
+  --env ARIADNEV_WEB_CLIENT_SECRET=ARIADNEV_WEB_CLIENT_SECRET \
   -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
 ```
 
-- **Đăng nhập GitHub thật**: nạp các giá trị bí mật từ vault vào biến môi trường AppHost hoặc user secrets mà không in ra giá trị:
+- **Đăng nhập GitHub thật**: truyền các bí mật từ vault qua biến môi trường POSIX (`ak secrets run --env ARIADNEV_WEB_CLIENT_SECRET=ARIADNEV_WEB_CLIENT_SECRET --env GITHUB_OAUTH_CLIENT_ID=GITHUB_OAUTH_CLIENT_ID --env GITHUB_OAUTH_CLIENT_SECRET=GITHUB_OAUTH_CLIENT_SECRET -- aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj`), hoặc nạp vào user secrets mà không in ra giá trị:
 
 ```bash
 ak secrets run --env SECRET=ARIADNEV_WEB_CLIENT_SECRET -- \

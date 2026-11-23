@@ -45,6 +45,51 @@ public sealed class OpenApiContractTests
     }
 
     [Fact]
+    public async Task CacheableOperationsDeclareNotModifiedCacheHeadersAndFeedItemLanguageEnum()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = RepositoryRoot.Find();
+        var committed = await File.ReadAllBytesAsync(Path.Combine(root, "api", "openapi", "v1.json"), token);
+        using var document = JsonDocument.Parse(committed);
+
+        var paths = document.RootElement.GetProperty("paths");
+        foreach (var path in new[] { "/v1", "/v1/feed/items", "/v1/feed/items/{id}" })
+        {
+            var responses = paths.GetProperty(path).GetProperty("get").GetProperty("responses");
+            AssertCacheHeaders(responses.GetProperty("200"));
+
+            var notModified = responses.GetProperty("304");
+            Assert.Equal("Not Modified", notModified.GetProperty("description").GetString());
+            Assert.False(notModified.TryGetProperty("content", out _));
+            AssertCacheHeaders(notModified);
+        }
+
+        var meResponses = paths.GetProperty("/v1/me").GetProperty("get").GetProperty("responses");
+        Assert.False(meResponses.TryGetProperty("304", out _));
+
+        var languageSchema = document.RootElement
+            .GetProperty("components")
+            .GetProperty("schemas")
+            .GetProperty("FeedItem")
+            .GetProperty("properties")
+            .GetProperty("language");
+        Assert.Equal("string", languageSchema.GetProperty("type").GetString());
+        var allowedLanguages = languageSchema.GetProperty("enum").EnumerateArray().Select(static item => item.GetString()).ToArray();
+        Assert.Equal(["vi", "en"], allowedLanguages);
+    }
+
+    private static void AssertCacheHeaders(JsonElement response)
+    {
+        var headers = response.GetProperty("headers");
+        foreach (var headerName in new[] { "ETag", "Cache-Control", "Vary" })
+        {
+            var header = headers.GetProperty(headerName);
+            Assert.False(string.IsNullOrWhiteSpace(header.GetProperty("description").GetString()));
+            Assert.Equal("string", header.GetProperty("schema").GetProperty("type").GetString());
+        }
+    }
+
+    [Fact]
     public async Task RootResponseHasSelfLink()
     {
         var token = TestContext.Current.CancellationToken;

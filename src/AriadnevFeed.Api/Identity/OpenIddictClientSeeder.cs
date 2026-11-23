@@ -116,23 +116,37 @@ internal sealed partial class OpenIddictClientSeeder(
             },
         };
 
-        foreach (var rawUri in webClient.RedirectUris)
-        {
-            if (Uri.TryCreate(rawUri, UriKind.Absolute, out var uri))
-            {
-                descriptor.RedirectUris.Add(uri);
-            }
-        }
-
-        foreach (var rawUri in webClient.PostLogoutRedirectUris)
-        {
-            if (Uri.TryCreate(rawUri, UriKind.Absolute, out var uri))
-            {
-                descriptor.PostLogoutRedirectUris.Add(uri);
-            }
-        }
+        AddAbsoluteUris(
+            webClient.RedirectUris,
+            descriptor.RedirectUris,
+            "Identity:Clients:Web:RedirectUris");
+        AddAbsoluteUris(
+            webClient.PostLogoutRedirectUris,
+            descriptor.PostLogoutRedirectUris,
+            "Identity:Clients:Web:PostLogoutRedirectUris");
 
         return descriptor;
+    }
+
+    private static void AddAbsoluteUris(
+        IList<string> rawUris,
+        HashSet<Uri> target,
+        string settingName)
+    {
+        foreach (var rawUri in rawUris)
+        {
+            if (string.IsNullOrWhiteSpace(rawUri) ||
+                !Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out var uri) ||
+                (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) ||
+                string.IsNullOrWhiteSpace(uri.Host))
+            {
+                throw new InvalidOperationException(
+                    $"Setting {settingName} contains an invalid or non-absolute HTTP/HTTPS URI.");
+            }
+
+            target.Add(uri);
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "OpenIddict client {ClientId} {Action}")]

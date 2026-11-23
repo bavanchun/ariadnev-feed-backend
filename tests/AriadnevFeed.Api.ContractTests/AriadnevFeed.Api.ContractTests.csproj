@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Support/RepositoryRoot.cs" Link="RepositoryRoot.cs" />
+    <Compile Include="../../src/AriadnevFeed.AppHost/SecretParameterAliases.cs" Link="AppHost/SecretParameterAliases.cs" />
     <ProjectReference Include="../../src/AriadnevFeed.Api/AriadnevFeed.Api.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="xunit.v3" />

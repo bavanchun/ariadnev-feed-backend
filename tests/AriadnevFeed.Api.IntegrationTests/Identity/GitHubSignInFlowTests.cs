@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using AriadnevFeed.Application;
+using AriadnevFeed.Application.Identity;
 using AriadnevFeed.Infrastructure.Identity;
 using AriadnevFeed.Tests.GitHubStandIn;
 using AriadnevFeed.Tests.Support;
@@ -128,6 +130,69 @@ public sealed class GitHubSignInFlowTests(PlatformContainers platform) : IClassF
         var matchingLogins = await db.UserLogins
             .CountAsync(l => l.LoginProvider == "GitHub" && l.ProviderKey == "889900", token);
         Assert.Equal(1, matchingLogins);
+    }
+
+    [Fact]
+    public async Task ConcurrentFirstSignInsForSameGitHubAccountSucceedWithoutErrorsAndCreateSingleUser()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var host = await IdentityTestHost.CreateAsync(platform, cancellationToken: token);
+        var services = host.Factory.Services;
+
+        const long concurrentCommandGitHubId = 998877;
+        var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var now = DateTimeOffset.UtcNow;
+
+        var commandTasks = Enumerable.Range(0, 6).Select(index => Task.Run(async () =>
+        {
+            await startGate.Task.ConfigureAwait(false);
+            var scope = services.CreateAsyncScope();
+            await using (scope.ConfigureAwait(false))
+            {
+                var dispatcher = scope.ServiceProvider.GetRequiredService<Dispatcher>();
+                await dispatcher.SendAsync(
+                    new LinkGitHubAccount(
+                        concurrentCommandGitHubId,
+                        "concurrent-member",
+                        "Concurrent Member",
+                        "https://avatars.githubusercontent.com/u/998877?v=4",
+                        now.AddMilliseconds(index)),
+                    token).ConfigureAwait(false);
+            }
+        }, token)).ToArray();
+
+        startGate.SetResult();
+        await Task.WhenAll(commandTasks);
+
+        using (var scope = host.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            var logins = await db.UserLogins
+                .CountAsync(l => l.LoginProvider == "GitHub" && l.ProviderKey == "998877", token);
+            var users = await db.Users.CountAsync(u => u.UserName == "github_998877", token);
+            Assert.Equal(1, logins);
+            Assert.Equal(1, users);
+        }
+
+        const long concurrentFlowGitHubId = 998878;
+        host.StandIn.State.CurrentUser = new GitHubStandInUser(
+            Id: concurrentFlowGitHubId,
+            Login: "concurrent-flow-member",
+            Name: "Concurrent Flow Member",
+            AvatarUrl: "https://avatars.githubusercontent.com/u/998878?v=4");
+
+        using var apiClientA = host.CreateApiClient();
+        using var apiClientB = host.CreateApiClient();
+        using var standInHttpA = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var standInHttpB = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+
+        var flows = await Task.WhenAll(
+            OAuthTestHelpers.CompleteSignInFlowAsync(apiClientA, standInHttpA, host.WebClientSecret, cancellationToken: token),
+            OAuthTestHelpers.CompleteSignInFlowAsync(apiClientB, standInHttpB, host.WebClientSecret, cancellationToken: token));
+
+        AssertIdTokenClaims(flows[0].IdToken!, "Concurrent Flow Member", "concurrent-flow-member", "https://avatars.githubusercontent.com/u/998878?v=4", out var subjectA);
+        AssertIdTokenClaims(flows[1].IdToken!, "Concurrent Flow Member", "concurrent-flow-member", "https://avatars.githubusercontent.com/u/998878?v=4", out var subjectB);
+        Assert.Equal(subjectA, subjectB);
     }
 
     private static void AssertSignInCookieAttributes(string setCookieHeader)

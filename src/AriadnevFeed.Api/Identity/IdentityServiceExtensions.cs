@@ -78,6 +78,19 @@ internal static class IdentityServiceExtensions
                 "Setting Identity:UseEphemeralKeys is only allowed in the Development environment.");
         }
 
+        if (options.AuthorizationCodeLifetime is not null)
+        {
+            throw new InvalidOperationException(
+                "Setting Identity:AuthorizationCodeLifetime is only allowed in the Development environment.");
+        }
+
+        if (options.RefreshTokenReuseLeeway is not null)
+        {
+            throw new InvalidOperationException(
+                "Setting Identity:RefreshTokenReuseLeeway is only allowed in the Development environment.");
+        }
+
+        ValidateIssuer(options.Issuer);
         ValidateCertificateConfig(options.SigningCertificate, "Identity:SigningCertificate:Path");
         ValidateCertificateConfig(options.EncryptionCertificate, "Identity:EncryptionCertificate:Path");
 
@@ -85,6 +98,21 @@ internal static class IdentityServiceExtensions
         {
             throw new InvalidOperationException(
                 "Setting Identity:Clients:Web:ClientSecret is required outside the Development environment.");
+        }
+    }
+
+    private static void ValidateIssuer(string? issuer)
+    {
+        if (string.IsNullOrWhiteSpace(issuer) ||
+            !Uri.TryCreate(issuer.Trim(), UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(uri.Host) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment) ||
+            !uri.AbsolutePath.EndsWith("/v1/", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Setting Identity:Issuer is required outside the Development environment and must be an absolute HTTPS URI ending in '/v1/'.");
         }
     }
 
@@ -203,17 +231,20 @@ internal static class IdentityServiceExtensions
                 var identity = identityAccessor.Value;
                 if (!string.IsNullOrWhiteSpace(identity.Issuer))
                 {
-                    serverOptions.Issuer = new Uri(identity.Issuer, UriKind.Absolute);
+                    serverOptions.Issuer = new Uri(identity.Issuer.Trim(), UriKind.Absolute);
                 }
 
-                if (identity.AuthorizationCodeLifetime is { } codeLifetime)
+                if (environment.IsDevelopment())
                 {
-                    serverOptions.AuthorizationCodeLifetime = codeLifetime;
-                }
+                    if (identity.AuthorizationCodeLifetime is { } codeLifetime)
+                    {
+                        serverOptions.AuthorizationCodeLifetime = codeLifetime;
+                    }
 
-                if (identity.RefreshTokenReuseLeeway is { } leeway)
-                {
-                    serverOptions.RefreshTokenReuseLeeway = leeway;
+                    if (identity.RefreshTokenReuseLeeway is { } leeway)
+                    {
+                        serverOptions.RefreshTokenReuseLeeway = leeway;
+                    }
                 }
 
                 ApplyCredentials(

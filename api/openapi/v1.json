@@ -25,6 +25,26 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/prs.hal-forms+json": {
                 "schema": {
@@ -64,6 +84,29 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -105,6 +148,26 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/prs.hal-forms+json": {
                 "schema": {
@@ -147,6 +210,29 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -174,6 +260,26 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/prs.hal-forms+json": {
                 "schema": {
@@ -223,6 +329,29 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -386,6 +515,10 @@
             ]
           },
           "language": {
+            "enum": [
+              "vi",
+              "en"
+            ],
             "type": "string"
           },
           "publishedAt": {

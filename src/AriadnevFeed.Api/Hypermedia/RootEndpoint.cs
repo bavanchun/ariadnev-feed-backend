@@ -5,6 +5,7 @@ namespace AriadnevFeed.Api.Hypermedia;
 
 internal static class RootEndpoint
 {
+    internal const string RouteName = "getRoot";
     internal const string HalForms = HalNegotiation.HalForms;
     internal const string Hal = HalNegotiation.Hal;
 
@@ -12,7 +13,7 @@ internal static class RootEndpoint
 
     public static IResult Get(HttpContext context, LinkGenerator links)
     {
-        var self = links.GetPathByName(context, "getRoot")
+        var self = links.GetPathByName(context, RouteName)
             ?? throw new InvalidOperationException("The root route was not found.");
         var feedItemsPath = links.GetPathByName(context, FeedItemEndpoints.ListRouteName)
             ?? throw new InvalidOperationException("The feed item collection route was not found.");
