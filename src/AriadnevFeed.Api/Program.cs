@@ -1,4 +1,5 @@
 using AriadnevFeed.Api.Hypermedia;
+using AriadnevFeed.Api.Identity;
 using AriadnevFeed.Contracts.Ingestion.V1;
 using AriadnevFeed.Infrastructure.Platform;
 using AriadnevFeed.ServiceDefaults;
@@ -8,6 +9,7 @@ using Scalar.AspNetCore;
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.Services.AddPlatform();
+builder.Services.AddApiIdentity(builder.Configuration, builder.Environment);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi("v1", options =>
 {
@@ -71,7 +73,10 @@ if (managementPort is > 0 and <= 65535)
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapHealthEndpoints();
+app.MapIdentityEndpoints();
 if (managementPort is > 0 and <= 65535)
 {
     app.MapReadinessEndpoint(managementPort.Value, requireHost: true);

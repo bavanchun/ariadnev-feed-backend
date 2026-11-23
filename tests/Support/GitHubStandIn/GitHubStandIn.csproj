@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>AriadnevFeed.Tests.GitHubStandIn</AssemblyName>
+    <RootNamespace>AriadnevFeed.Tests.GitHubStandIn</RootNamespace>
+  </PropertyGroup>
+</Project>
