@@ -45,7 +45,9 @@ if [ "$git_generated" = false ]; then
   if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
     fail CORE-03 "subject must look like 'type(scope): summary' with type one of ${types//|/, }"
   fi
-  if [ "${#subject}" -gt 100 ]; then
+  # Exclude a single trailing GitHub squash suffix (" (#123)") from the length count.
+  measured_subject=$(printf '%s\n' "$subject" | sed -E 's/ \(#[0-9]+\)$//')
+  if [ "${#measured_subject}" -gt 100 ]; then
     fail CORE-03 "subject is longer than 100 characters"
   fi
 fi

@@ -16,12 +16,13 @@ jobs:
   policy:
     permissions:
       contents: read
-    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@a1d9e274cd1306791929905dc66aeb912b521cc6
+    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@947b87381490ea620bd745d8783751f0f1d468f8
     with:
       repo-kind: dotnet
 
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -37,7 +38,7 @@ jobs:
       - name: Check the database model matches its migrations
         run: |
           dotnet tool install dotnet-ef --version 10.0.15 --tool-path "$RUNNER_TEMP/ef"
-          "$RUNNER_TEMP/ef/dotnet-ef" migrations has-pending-model-changes --project src/AriadnevFeed.Infrastructure --no-build
+          DOTNET_EF="$RUNNER_TEMP/ef/dotnet-ef" bash tools/check-migrations.sh
       - name: Run unit and architecture tests
         run: |
           dotnet test --project tests/AriadnevFeed.Domain.Tests --no-build --no-restore
@@ -46,6 +47,7 @@ jobs:
 
   integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -61,6 +63,7 @@ jobs:
 
   contract:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -102,6 +105,7 @@ jobs:
 
   licences:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -119,6 +123,7 @@ jobs:
     if: always()
     needs: [policy, build, integration, contract, licences]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every job succeeded

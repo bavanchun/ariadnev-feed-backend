@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Support/PlatformContainers.cs" Link="PlatformContainers.cs" />
+    <Content Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/AriadnevFeed.Ingestion/AriadnevFeed.Ingestion.csproj" />
     <PackageReference Include="Grpc.HealthCheck" />
     <PackageReference Include="Grpc.Net.Client" />

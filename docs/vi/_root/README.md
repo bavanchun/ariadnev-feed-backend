@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 0e375314da0176d577d37e41f82d2d842efe37c172eb99edcfb5ddddf618d3ae
+source_sha256: 65579b0aca4987c093b9083db266ef3997d7ee1feeb466ce9b063ad6ab056000
 ---
 
 # Backend AriadnevFeed
@@ -34,12 +34,19 @@ Từ thư mục gốc backend, chạy AppHost:
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
 
-API lắng nghe ở `http://localhost:18081`. Dịch vụ thu thập phục vụ gRPC ở cổng `18085` và health check HTTP ở cổng `18082`. Dashboard Aspire mở riêng, hiển thị các địa chỉ container và telemetry. API phục vụ Scalar ở `/v1/reference` trong môi trường Development.
+API lắng nghe ở `http://localhost:18081` và đồng thời mở một listener quản trị nội bộ trên loopback với cổng hiển thị ở mục endpoint `management` của API trên dashboard Aspire. Dịch vụ thu thập phục vụ gRPC ở cổng `18085` và health check HTTP ở cổng `18082`. Dashboard Aspire mở riêng, hiển thị các địa chỉ container, management và telemetry. API phục vụ Scalar ở `/v1/reference` trong môi trường Development.
+
+Đường dẫn công khai `/v1/health` (và `/v1/alive`) là kiểm tra liveness nhẹ không chạy các probe phụ thuộc, nhờ đó các yêu cầu chưa xác thực không thể lan tỏa sang PostgreSQL, Valkey hay RabbitMQ. Kiểm tra sẵn sàng phụ thuộc chỉ đặt tại `/v1/health/ready` trên listener quản trị hoặc health nội bộ của từng dịch vụ (được cache ngắn hạn, chỉ trả về trạng thái tổng và trạng thái từng mục kiểm tra). Khi triển khai production, phải gắn listener quản trị vào mạng nội bộ và không bao giờ công khai ra bên ngoài.
+
+Listener quản trị của API được cấu hình bằng `ManagementPort` (cổng tùy chọn từ `1`–`65535`, mặc định không đặt và do Aspire AppHost cấp khi chạy local) và `ManagementHost` (mặc định `127.0.0.1`). Khi `ManagementPort` không được đặt, `/v1/health/ready` sẽ không được mở. Khi `ManagementPort` được đặt, API giữ nguyên các URL listener công khai từ `urls`/`ASPNETCORE_URLS`, `http_ports`, hoặc `https_ports`, và dừng khởi động ngay nếu không có cấu hình listener công khai nào trong số đó.
+
+Các endpoint tài nguyên của API thương lượng định dạng `application/prs.hal-forms+json` (có `_templates`) và `application/hal+json` (không có `_templates`), trả về `Vary: Accept`, và tính `ETag` mạnh từ cả media type đã thương lượng lẫn nội dung đã tuần tự hóa để mỗi biểu diễn được xác thực độc lập qua `If-None-Match`. Client gửi `Accept: application/json` sẽ nhận `200 OK` với `Content-Type: application/prs.hal-forms+json` như một biểu diễn HAL-FORMS tương thích JSON.
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' http://localhost:18081/v1
 curl --fail http://localhost:18081/v1/health
-curl --fail http://localhost:18082/v1/health
+curl --fail http://localhost:<management-port>/v1/health/ready
+curl --fail http://localhost:18082/v1/health/ready
 k6 run load/smoke.js
 ```
 
@@ -50,13 +57,139 @@ Aspire cấp chuỗi kết nối PostgreSQL, Valkey và RabbitMQ. AppHost tạo 
 ```bash
 dotnet build AriadnevFeed.slnx -warnaserror
 dotnet format --verify-no-changes
+DOTNET_EF=.local/ef/dotnet-ef bash tools/check-migrations.sh
 dotnet test --solution AriadnevFeed.slnx
 git diff --exit-code -- api/openapi/v1.json
 bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`.
+Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`. Cài `dotnet-ef` `10.0.15` một lần vào `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) để `tools/check-migrations.sh` kiểm tra mọi `DbContext` của các module. Khi thêm migration cho một module, truyền rõ context tương ứng: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
+
+## Nhắn tin
+
+Các sự kiện tích hợp dùng outbox giao dịch (`platform.outbox_messages`) và inbox lũy đẳng (`platform.inbox_messages`) qua RabbitMQ (`platform.events`, `platform.events.retry`, `platform.events.dead`).
+
+- **Đảm bảo gửi nhận**: sự kiện được ghi vào `platform.outbox_messages` trong cùng giao dịch PostgreSQL với thay đổi trạng thái và được phát với xác nhận publisher (`mandatory: true`), đảm bảo gửi ít nhất một lần. `InboxConsumer` nhận với `BasicQos` prefetch `1` và ghi mã thông điệp vào `platform.inbox_messages` trong cùng giao dịch với bộ xử lý, giúp hiệu ứng xử lý lũy đẳng khi gửi lại. Ngữ cảnh W3C `traceparent` và `tracestate` được lưu trên bản ghi outbox, truyền qua header thông điệp và theo vết qua `AriadnevFeed.Platform.Messaging` (`send platform.events` và `process platform.events`).
+- **Thử lại và tạm dừng outbox**: mỗi lần phát thất bại (ngoại lệ, broker nack, mandatory return hoặc đóng kênh) sẽ tăng `attempts`, ghi loại ngoại lệ và thông báo (cắt tối đa 500 ký tự, không bao giờ ghi payload) vào `last_error`, và đặt `next_attempt_at` theo độ trễ lũy thừa `min(2^attempts giây, 5 phút)`. Sau `10` lần thất bại, `parked_at` được gán để các bản ghi sau tiếp tục được phát.
+- **Thử lại và dead-letter inbox**: thông điệp lỗi định dạng (phong bì không hợp lệ, tên sự kiện chưa biết, hoặc `JsonException`/`InvalidDataException` khi giải tuần tự) bị nack (`requeue: false`) thẳng sang `platform.events.dead` ngay lần giao đầu tiên. Các ngoại lệ khác được phát lại có xác nhận sang `platform.events.retry` (`x-message-ttl` là `30000` ms, dead-letter quay lại `platform.events`) với `x-delivery-attempt` tăng từ `1` và bỏ các header `x-death` / `x-first-death-*` của broker trước khi ack bản gốc. Khi `x-delivery-attempt` đạt `5` (năm lần giao), consumer nack với `requeue: false` sang `platform.events.dead`.
+- **Thay đổi `Messaging:InboxRetryDelay`**: `Messaging:InboxRetryDelay` thiết lập tham số hàng đợi RabbitMQ `x-message-ttl` bất biến trên `platform.events.retry`. Việc đổi giá trị này sau khi hàng đợi đã được tạo sẽ khiến RabbitMQ từ chối khai báo với lỗi `PRECONDITION_FAILED`. Để đổi thời gian chờ thử lại, hãy xả hết thông điệp trong `platform.events.retry`, xóa hàng đợi `platform.events.retry`, rồi khởi động lại các dịch vụ để khai báo lại hàng đợi với TTL mới.
+- **Phát lại bản ghi outbox bị tạm dừng**: xem `last_error`, khắc phục nguyên nhân gốc, sao lưu cơ sở dữ liệu rồi xóa `parked_at` và `attempts` để publisher xử lý lại:
+
+```sql
+UPDATE platform.outbox_messages
+SET parked_at = NULL,
+    attempts = 0,
+    next_attempt_at = NULL,
+    last_error = NULL
+WHERE id = '<outbox-message-id>'
+  AND published_at IS NULL
+  AND parked_at IS NOT NULL;
+```
+
+- **Phát lại thông điệp trong dead-letter queue**: kiểm tra thông điệp trong `platform.events.dead`, sửa lỗi nền tảng rồi dùng RabbitMQ management UI tạo shovel đẩy thông điệp từ `platform.events.dead` trở lại `platform.events`. Khi `InboxConsumer` nhận thấy lịch sử `x-death` cho biết thông điệp đã bị đưa vào hoặc phát lại từ `platform.events.dead`, bộ đếm số lần giao sẽ được đặt lại để thông điệp phát lại nhận đủ ngân sách thử lại thay vì bị dead-letter ngay ở lỗi tạm thời đầu tiên. Tính lũy đẳng của inbox sẽ bỏ qua mọi bản trùng lặp.
+- **Chỉ số đo lường** (meter `AriadnevFeed.Platform.Messaging`):
+  - `ariadnevfeed.outbox.oldest_unpublished_age` (observable gauge, giây): tuổi của bản ghi outbox cũ nhất chưa phát và chưa tạm dừng.
+  - `ariadnevfeed.outbox.parked` (observable gauge, số lượng): số bản ghi outbox đang tạm dừng.
+  - `ariadnevfeed.outbox.publish_failures` (counter): số lần phát outbox thất bại.
+  - `ariadnevfeed.inbox.retries` (counter): số lần giao được phát lại sang `platform.events.retry`.
+  - `ariadnevfeed.inbox.dead_lettered` (counter): số lần giao được chuyển sang `platform.events.dead`.
+
+## Nguồn tin
+
+Dịch vụ thu thập định kỳ lấy dữ liệu từ các nguồn RSS 2.0 và Atom 1.0 đã được phê duyệt trong `Ingestion:Sources` của tệp `src/AriadnevFeed.Ingestion/appsettings.json`, đồng thời ghi các mục mới phát hiện vào `ingestion.seen_entries` và `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) trong cùng một giao dịch. Module `Feed` tiêu thụ `ingestion.feed-entry-discovered.v1` qua inbox và lưu các mục tin lũy đẳng vào `feed.items` và `feed.sources`.
+
+### Nguồn đang hoạt động
+
+Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn tới trang bài viết gốc. Nếu nguồn gốc xóa và đăng lại một bài viết với GUID mới, bài đó sẽ xuất hiện như một mục tin mới.
+
+| Nguồn | Khóa | URL nguồn tin | Giấy phép | Điều khoản | Ngày duyệt | Người duyệt |
+|---|---|---|---|---|---|---|
+| web.dev Blog | `web-dev-blog` | `https://web.dev/static/blog/feed.xml` | `CC-BY-4.0` | [Google Developers Site Policies](https://developers.google.com/site-policies) | 2026-11-23 | Trưởng dự án theo ủy quyền của chủ sở hữu |
+
+- **Yêu cầu ghi nhận phê duyệt**: mỗi mục trong `Ingestion:Sources` phải khai báo `key` (chuỗi kebab-case chữ thường duy nhất), `name`, `feedUrl`, `siteUrl`, `language` (`vi` hoặc `en`), `pollIntervalMinutes` (15 đến 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (mã SPDX, hoặc `terms` khi quyền sử dụng dựa trên điều khoản bằng văn bản của trang), và `termsUrl`. Các trường tùy chọn: `enabled` (mặc định `true`), `excerptPermitted` (mặc định `true`), và `excerptMaxLength` (mặc định `500`). Kiểm tra cấu hình khi khởi động sẽ từ chối mọi nguồn thiếu `approvedOn`, `licence`, hoặc `termsUrl`.
+- **Dừng một nguồn**: đặt `enabled` thành `false` hoặc xóa nguồn khỏi cấu hình để ngừng lấy dữ liệu mà không xóa lịch sử nguồn hay các mục đã ghi nhận.
+- **Lấy dữ liệu lịch sự và giới hạn**: các yêu cầu gửi `User-Agent: AriadnevFeed/<version> (+https://feed.ariadnev.com)` cùng `If-None-Match` và `If-Modified-Since` từ bộ xác thực đã lưu, áp dụng giới hạn kết nối 5 giây và tổng thời gian 20 giây, theo tối đa 3 chuyển hướng `http`/`https`, và giới hạn kích thước phản hồi 2 MiB tính trên dữ liệu đã giải nén. Với nguồn đăng nhiều bài ở lần lấy đầu tiên, mỗi mục hợp lệ tạo một sự kiện nhỏ trong khi các mục không hợp lệ bị bỏ qua và đếm lại; bộ phát outbox xử lý theo nhịp riêng. Khi lỗi, lịch thử lại áp dụng độ trễ lũy thừa `min(interval * 2^failures, 6 giờ)`.
+- **Bộ bảo vệ địa chỉ**: bộ tải nguồn tin kết nối trực tiếp (`UseProxy = false`) và bỏ qua các biến môi trường proxy (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) để lưu lượng đi ra không bao giờ bỏ qua bước kiểm tra địa chỉ. Callback kết nối HTTP phân giải tên miền đích và từ chối mọi địa chỉ loopback, nội bộ (private), link-local, unique-local và dải dành riêng IPv4/IPv6 ở cả yêu cầu ban đầu lẫn mọi bước chuyển hướng. `Ingestion:AllowPrivateAddresses` mặc định là `false` và làm khởi động thất bại nếu bật `true` ngoài môi trường `Development`.
+- **Chỉ số đo lường** (meter `AriadnevFeed.Ingestion`) và **theo vết** (activity source `AriadnevFeed.Ingestion`, span `poll feed source`):
+  - `ariadnevfeed.ingestion.fetches` (counter, thẻ `outcome`: `updated`, `not_modified`, `failed`).
+  - `ariadnevfeed.ingestion.entries_discovered` (counter): số mục mới hoặc đã thay đổi được đưa vào outbox.
+  - `ariadnevfeed.ingestion.entries_skipped` (counter): số mục không hợp lệ bị bỏ qua khi phân tích.
+- **Chỉ số mô hình đọc tin** (meter `AriadnevFeed.Feed`):
+  - `ariadnevfeed.feed.items_created` (counter): số mục tin mới được lưu vào `feed.items`.
+  - `ariadnevfeed.feed.items_revised` (counter): số mục tin hiện có được cập nhật từ phiên bản mới hơn có thay đổi.
+  - `ariadnevfeed.feed.revisions_ignored` (counter): số phiên bản cũ hơn hoặc không thay đổi bị bỏ qua.
+
+## Đăng nhập
+
+API vận hành nhà cung cấp OpenID Connect dưới `/v1/` bằng OpenIddict và ASP.NET Core Identity (discovery tại `/v1/.well-known/openid-configuration`, JWKS tại `/v1/.well-known/jwks`, các endpoint tại `/v1/connect/{authorize,token,userinfo,revoke,endsession}` và `/v1/connect/github/callback`). Cookie đăng nhập cục bộ (`__Host-ariadnev-signin`) có thuộc tính `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, chỉ tồn tại theo phiên với thời hạn tuyệt đối 30 phút.
+
+- **Quy tắc trình duyệt ở máy local**: cookie có tiền tố `__Host-` yêu cầu `Secure`. Chromium và Firefox chấp nhận cookie `Secure` trên `http://localhost`; Safari thì không. Hãy dùng Chromium hoặc Firefox khi đăng nhập ở máy local.
+- **Không bao giờ dùng thông tin xác thực production với AppHost ở máy local**: các môi trường đã triển khai và môi trường production dùng thông tin OAuth và client riêng biệt, không bao giờ được nhập trên máy phát triển. Chỉ dùng thông tin xác thực cục bộ hoặc dành cho môi trường phát triển khi chạy AppHost.
+- **Cung cấp thông tin xác thực qua biến môi trường xuất trong shell**: `SecretParameterAliases` ánh xạ các biến môi trường POSIX sang các tham số của AppHost (`Parameters:web-client-secret` từ `Parameters__web_client_secret` hoặc `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` từ `Parameters__github_client_id` hoặc `GITHUB_OAUTH_CLIENT_ID`, và `Parameters:github-client-secret` từ `Parameters__github_client_secret` hoặc `GITHUB_OAUTH_CLIENT_SECRET`) khi cấu hình `Parameters:*` tương ứng chưa được đặt. Hãy xuất âm thầm các biến cần thiết trong shell tương tác của chính bạn trước khi khởi chạy Aspire. **Không bao giờ nhập giá trị bí mật vào hộp thoại nhập tham số trên dashboard Aspire**, vì hộp thoại dashboard sẽ lưu giá trị đã nhập xuống ổ đĩa.
+- **Đăng nhập phát triển (máy chủ giả lập GitHub)**: khởi động máy chủ giả lập GitHub cục bộ (chỉ dùng trong môi trường Development; API từ chối khởi động ngoài Development nếu có bất kỳ cấu hình ghi đè `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` nào) và đăng nhập một thành viên phát triển cố định mà không cần GitHub OAuth App. Xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET` (hoặc `Parameters__web_client_secret`) trong shell tương tác và truyền `-- --github-stand-in` sẽ khởi chạy AppHost mà không hiện hộp thoại nhập tham số trên dashboard và không ghi khóa `Parameters:web-client-secret` dưới `~/.aspire/secrets/`:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+```
+
+- **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, và `GITHUB_OAUTH_CLIENT_SECRET` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+IFS= read -r -s GITHUB_OAUTH_CLIENT_ID && export GITHUB_OAUTH_CLIENT_ID
+IFS= read -r -s GITHUB_OAUTH_CLIENT_SECRET && export GITHUB_OAUTH_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
+```
+
+- **Dữ liệu lưu trên ổ đĩa cục bộ và dọn dẹp**: Aspire giữ bản sao dạng văn bản rõ trên ổ đĩa ở hai vị trí:
+  - `~/.aspire/secrets/apphost-*/` lưu mọi giá trị tham số được nhập qua hộp thoại dashboard Aspire.
+  - `~/.aspire/dashboard/runs/*/dashboard.db` lưu các biến môi trường không che của mọi tài nguyên.
+  - Sau mọi lần chạy local có dùng thông tin xác thực thật, hãy dừng AppHost trước, rồi chỉ xóa các thư mục chạy dưới `~/.aspire/dashboard/runs/` có chứa tệp đánh dấu `AriadnevFeed-*` và mọi thư mục `~/.aspire/secrets/apphost-*/` có chứa các khóa `Parameters:*` của AppHost này (không in ra giá trị), tránh ảnh hưởng tới các dự án Aspire khác:
+
+```bash
+aspire stop --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
+python3 -c '
+import json, pathlib, shutil
+home = pathlib.Path.home()
+for marker in (home / ".aspire/dashboard/runs").glob("*/AriadnevFeed-*"):
+    shutil.rmtree(marker.parent, ignore_errors=True)
+keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret"}
+for folder in (home / ".aspire/secrets").glob("apphost-*"):
+    for f in folder.glob("*.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and keys.intersection(data):
+            shutil.rmtree(folder, ignore_errors=True)
+            break
+'
+```
+
+- **Xác thực client bằng HTTP `Basic` (`client_secret_basic`)**: theo RFC 6749 mục 2.3.1, các client xác thực tới `/v1/connect/token` hoặc `/v1/connect/revoke` bằng HTTP `Basic` phải mã hóa phần trăm (percent-encode) cả `client_id` lẫn `client_secret` (ví dụ: `+` thành `%2B` và `%` thành `%25`) trước khi nối với dấu `:` và mã hóa Base64.
+
+## API
+
+Mọi endpoint REST công khai đều đặt dưới `/v1`, tuân thủ thương lượng nội dung qua `Accept` giữa `application/prs.hal-forms+json` (ưu tiên) và `application/hal+json` (trả về `406` Problem Details khi loại nội dung không được hỗ trợ và luôn gửi `Vary: Accept`), đồng thời dùng RFC 9457 `application/problem+json` cho các phản hồi lỗi. Quá trình build sẽ sinh lại [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json).
+
+| Đường dẫn | Xác thực | Mô tả |
+|---|---|---|
+| `GET /v1` | không | Tài nguyên gốc cung cấp `_links.self`, `_links.feedItems` dạng template, `_links.me`, và `_links.openidConfiguration`. |
+| `GET /v1/feed/items` | không | Danh sách mục tin phân trang (`cursor`, `limit` 1–50, mặc định 20), sắp xếp mới nhất trước theo `listedAt` rồi đến `id`, kèm `_embedded.items` và `_links.next` khi còn trang kế. |
+| `GET /v1/feed/items/{id}` | không | Chi tiết một mục tin kèm `_embedded.source` (`_links.site` tới trang nguồn) và `_links.original` (`text/html`) tới bài viết gốc. |
+| `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `_links.self`). |
+
+```bash
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/feed/items?limit=5'
+curl --fail -H 'Accept: application/hal+json' 'http://localhost:18081/v1/feed/items/<item-id>'
+curl --fail -H 'Accept: application/prs.hal-forms+json' -H "Authorization: Bearer $ACCESS_TOKEN" 'http://localhost:18081/v1/me'
+```
+
+- **Phân trang**: `cursor` là chuỗi mờ (tối đa 200 ký tự); client chỉ cần đi theo `_links.next.href` cho đến khi trường này không còn ở trang cuối. Cursor vẫn giữ nguyên hiệu lực khi có mục tin mới xuất hiện ở đầu danh sách.
+- **Lưu đệm (caching)**: `GET /v1`, `GET /v1/feed/items`, và `GET /v1/feed/items/{id}` gửi `Cache-Control: public, max-age=60` kèm `ETag` mạnh và trả về `304 Not Modified` khi khớp `If-None-Match`. `GET /v1/me` gửi `Cache-Control: private, no-store`, `Vary: Authorization, Accept`, và không gửi `ETag`.
 
 ## Giấy phép phụ thuộc
 

@@ -1,5 +1,5 @@
+using AriadnevFeed.Infrastructure.Persistence;
 using AriadnevFeed.Infrastructure.Platform;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
@@ -49,7 +49,7 @@ public sealed class PlatformContainers : IAsyncLifetime
             var scope = provider.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
-                await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Database.MigrateAsync(token).ConfigureAwait(false);
+                await scope.ServiceProvider.GetRequiredService<DatabaseMigrator>().MigrateAsync(token).ConfigureAwait(false);
             }
         }
     }

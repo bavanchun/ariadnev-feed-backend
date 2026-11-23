@@ -1,67 +1,30 @@
-using System.Text.Json;
-using Microsoft.Net.Http.Headers;
+using AriadnevFeed.Api.Feed;
+using AriadnevFeed.Api.Identity;
 
 namespace AriadnevFeed.Api.Hypermedia;
 
 internal static class RootEndpoint
 {
-    internal const string HalForms = "application/prs.hal-forms+json";
-    internal const string Hal = "application/hal+json";
+    internal const string RouteName = "getRoot";
+    internal const string HalForms = HalNegotiation.HalForms;
+    internal const string Hal = HalNegotiation.Hal;
 
-    private static readonly JsonSerializerOptions HalFormsOptions = CreateOptions(includeTemplates: true);
-    private static readonly JsonSerializerOptions HalOptions = CreateOptions(includeTemplates: false);
+    private static readonly CachePolicy RootCachePolicy = CachePolicy.Public(TimeSpan.FromSeconds(60));
 
     public static IResult Get(HttpContext context, LinkGenerator links)
     {
-        context.Response.Headers.Vary = HeaderNames.Accept;
-        IList<MediaTypeHeaderValue> accepted;
-        try
-        {
-            accepted = context.Request.GetTypedHeaders().Accept;
-        }
-        catch (FormatException)
-        {
-            return TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid Accept header");
-        }
-
-        var formsQuality = Quality(accepted, HalForms);
-        var halQuality = Quality(accepted, Hal);
-        if (formsQuality == 0 && halQuality == 0)
-        {
-            return TypedResults.Problem(statusCode: StatusCodes.Status406NotAcceptable, title: "No supported representation");
-        }
-
-        var self = links.GetPathByName(context, "getRoot")
+        var self = links.GetPathByName(context, RouteName)
             ?? throw new InvalidOperationException("The root route was not found.");
-        var root = new Resource(new RootLinks(new Link(self)));
-        return formsQuality >= halQuality
-            ? TypedResults.Json(root, HalFormsOptions, HalForms)
-            : TypedResults.Json(root, HalOptions, Hal);
-    }
+        var feedItemsPath = links.GetPathByName(context, FeedItemEndpoints.ListRouteName)
+            ?? throw new InvalidOperationException("The feed item collection route was not found.");
+        var mePath = links.GetPathByName(context, CurrentUserEndpoint.RouteName)
+            ?? throw new InvalidOperationException("The current user route was not found.");
 
-    private static double Quality(IList<MediaTypeHeaderValue> accepted, string mediaType)
-    {
-        if (accepted.Count == 0)
-        {
-            return 1;
-        }
-
-        var candidate = MediaTypeHeaderValue.Parse(mediaType);
-        return accepted.Where(candidate.IsSubsetOf)
-            .OrderBy(range => range.MatchesAllTypes)
-            .ThenBy(range => range.MatchesAllSubTypes)
-            .ThenByDescending(range => range.Quality ?? 1)
-            .Select(range => range.Quality ?? 1)
-            .FirstOrDefault();
-    }
-
-    private static JsonSerializerOptions CreateOptions(bool includeTemplates)
-    {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
-        {
-            Converters = { new ResourceConverter(includeTemplates) },
-        };
-        options.MakeReadOnly(populateMissingResolver: true);
-        return options;
+        var root = new RootResource(new RootLinks(
+            Self: new Link(self),
+            FeedItems: new Link($"{feedItemsPath}{{?cursor,limit}}", Templated: true),
+            Me: new Link(mePath),
+            OpenIdConfiguration: new Link(HalOpenApi.OpenIdConfigurationPath, Type: "application/json")));
+        return HalResults.Ok(context, root, RootCachePolicy);
     }
 }

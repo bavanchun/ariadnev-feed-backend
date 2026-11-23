@@ -1,0 +1,128 @@
+using System.Net.Http.Headers;
+using System.Text;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace AriadnevFeed.Tests.GitHubStandIn;
+
+public static class GitHubStandInEndpoints
+{
+    public static WebApplication MapGitHubStandIn(this WebApplication app, GitHubStandInState state)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(state);
+
+        app.MapGet("/health", static () => Results.Text("Healthy", "text/plain"));
+        app.MapGet("/login/oauth/authorize", (HttpContext context) => HandleAuthorize(context, state));
+        app.MapPost("/login/oauth/access_token", (HttpContext context, CancellationToken ct) => HandleTokenAsync(context, state, ct));
+        app.MapGet("/user", (HttpContext context) => HandleUser(context, state));
+        return app;
+    }
+
+    private static IResult HandleAuthorize(HttpContext context, GitHubStandInState state)
+    {
+        var query = context.Request.Query;
+        var clientId = query["client_id"].ToString();
+        var redirectUri = query["redirect_uri"].ToString();
+        var oauthState = query["state"].ToString();
+        var scope = query.TryGetValue("scope", out var rawScope) ? rawScope.ToString() : null;
+        state.RecordScope(scope);
+
+        if (string.IsNullOrWhiteSpace(clientId) ||
+            (!string.IsNullOrWhiteSpace(state.ExpectedClientId) &&
+             !string.Equals(clientId, state.ExpectedClientId, StringComparison.Ordinal)))
+        {
+            return Results.BadRequest(new { error = "invalid_client" });
+        }
+
+        if (!Uri.TryCreate(redirectUri, UriKind.Absolute, out var parsedRedirect) ||
+            (!string.Equals(parsedRedirect.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(parsedRedirect.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) ||
+            !parsedRedirect.IsLoopback)
+        {
+            return Results.BadRequest(new { error = "invalid_redirect_uri" });
+        }
+
+        var code = state.IssueCode(clientId, redirectUri);
+        var parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["code"] = code,
+            ["iss"] = "https://github.com/login/oauth",
+        };
+        if (!string.IsNullOrEmpty(oauthState))
+        {
+            parameters["state"] = oauthState;
+        }
+
+        var location = QueryHelpers.AddQueryString(redirectUri, parameters);
+        return Results.Redirect(location, permanent: false);
+    }
+
+    private static async Task<IResult> HandleTokenAsync(
+        HttpContext context,
+        GitHubStandInState state,
+        CancellationToken cancellationToken)
+    {
+        var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+        var (clientId, clientSecret) = ReadClientCredentials(context.Request, form);
+        var code = form["code"].ToString();
+        var redirectUri = form["redirect_uri"].ToString();
+
+        if (string.IsNullOrWhiteSpace(clientId) ||
+            (!string.IsNullOrWhiteSpace(state.ExpectedClientId) &&
+             !string.Equals(clientId, state.ExpectedClientId, StringComparison.Ordinal)) ||
+            (!string.IsNullOrWhiteSpace(state.ExpectedClientSecret) &&
+             !string.Equals(clientSecret, state.ExpectedClientSecret, StringComparison.Ordinal)))
+        {
+            return Results.Json(new { error = "incorrect_client_credentials" }, statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        if (string.IsNullOrWhiteSpace(code) || !state.TryRedeemCode(code, clientId, redirectUri))
+        {
+            return Results.Json(new { error = "bad_verification_code" }, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var accessToken = state.IssueAccessToken();
+        return Results.Json(new
+        {
+            access_token = accessToken,
+            token_type = "bearer",
+            scope = string.Empty,
+        });
+    }
+
+    private static IResult HandleUser(HttpContext context, GitHubStandInState state)
+    {
+        var rawAuth = context.Request.Headers.Authorization.ToString();
+        if (!AuthenticationHeaderValue.TryParse(rawAuth, out var header) ||
+            (!string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(header.Scheme, "token", StringComparison.OrdinalIgnoreCase)) ||
+            string.IsNullOrWhiteSpace(header.Parameter) ||
+            !state.TryGetUser(header.Parameter, out var user) ||
+            user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        return Results.Json(user);
+    }
+
+    private static (string ClientId, string ClientSecret) ReadClientCredentials(HttpRequest request, IFormCollection form)
+    {
+        var rawAuth = request.Headers.Authorization.ToString();
+        if (AuthenticationHeaderValue.TryParse(rawAuth, out var header) &&
+            string.Equals(header.Scheme, "Basic", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(header.Parameter))
+        {
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header.Parameter));
+            var separator = decoded.IndexOf(':', StringComparison.Ordinal);
+            if (separator > 0)
+            {
+                return (
+                    Uri.UnescapeDataString(decoded[..separator]),
+                    Uri.UnescapeDataString(decoded[(separator + 1)..]));
+            }
+        }
+
+        return (form["client_id"].ToString(), form["client_secret"].ToString());
+    }
+}

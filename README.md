@@ -29,12 +29,19 @@ From the backend root, start the AppHost:
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
 
-The API listens at `http://localhost:18081`. The ingestion gRPC and HTTP health endpoints use ports `18085` and `18082`. The Aspire dashboard opens separately and lists the container and telemetry endpoints. The API serves Scalar in Development at `/v1/reference`.
+The API listens at `http://localhost:18081` and also binds an internal loopback management listener whose port is shown under the API `management` endpoint in the Aspire dashboard. The ingestion gRPC and HTTP health endpoints use ports `18085` and `18082`. The Aspire dashboard opens separately and lists the container, management, and telemetry endpoints. The API serves Scalar in Development at `/v1/reference`.
+
+Public `/v1/health` (and `/v1/alive`) is a cheap liveness check that runs no dependency probes, so unauthenticated requests cannot fan out into PostgreSQL, Valkey, or RabbitMQ. Dependency readiness checks live at `/v1/health/ready` on each host's internal management or health listener only (cached briefly, returning only overall and per-check statuses). Production deployments must bind the management listener to an internal network and never publish it publicly.
+
+The API management listener is configured with `ManagementPort` (optional port `1`–`65535`, unset by default and supplied by the Aspire AppHost) and `ManagementHost` (default `127.0.0.1`). When `ManagementPort` is unset, `/v1/health/ready` is not exposed. When `ManagementPort` is set, the API preserves public listener URLs from `urls`/`ASPNETCORE_URLS`, `http_ports`, or `https_ports`, and fails fast at start-up if none of those public listener settings is configured.
+
+API resource endpoints negotiate `application/prs.hal-forms+json` (with `_templates`) and `application/hal+json` (without `_templates`), emit `Vary: Accept`, and compute strong `ETag` values over both the negotiated media type and the serialized body so each representation validates independently with `If-None-Match`. Clients sending `Accept: application/json` receive `200 OK` with `Content-Type: application/prs.hal-forms+json` as a JSON-compatible HAL-FORMS representation.
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' http://localhost:18081/v1
 curl --fail http://localhost:18081/v1/health
-curl --fail http://localhost:18082/v1/health
+curl --fail http://localhost:<management-port>/v1/health/ready
+curl --fail http://localhost:18082/v1/health/ready
 k6 run load/smoke.js
 ```
 
@@ -45,13 +52,139 @@ Aspire supplies the PostgreSQL, Valkey and RabbitMQ connection strings. The AppH
 ```bash
 dotnet build AriadnevFeed.slnx -warnaserror
 dotnet format --verify-no-changes
+DOTNET_EF=.local/ef/dotnet-ef bash tools/check-migrations.sh
 dotnet test --solution AriadnevFeed.slnx
 git diff --exit-code -- api/openapi/v1.json
 bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`.
+Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`. Install `dotnet-ef` `10.0.15` once into `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) so `tools/check-migrations.sh` verifies every module `DbContext`. When adding a migration for a module, pass its context explicitly: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
+
+## Messaging
+
+Integration events use a transactional outbox (`platform.outbox_messages`) and an idempotent inbox (`platform.inbox_messages`) over RabbitMQ (`platform.events`, `platform.events.retry`, `platform.events.dead`).
+
+- **Delivery guarantees**: events are written to `platform.outbox_messages` in the same PostgreSQL transaction as the state change and published with publisher confirms (`mandatory: true`), providing at-least-once delivery. `InboxConsumer` consumes with `BasicQos` prefetch `1` and inserts the message ID into `platform.inbox_messages` in the same transaction as the handler, making consumer effects idempotent under redelivery. W3C `traceparent` and `tracestate` context is stored on the outbox row, propagated in message headers, and traced through `AriadnevFeed.Platform.Messaging` (`send platform.events` and `process platform.events`).
+- **Outbox retry and parking**: a failed publish (exception, broker nack, mandatory return, or channel close) increments `attempts`, records the exception type and message (truncated to 500 characters, never the payload) in `last_error`, and schedules `next_attempt_at` with exponential backoff `min(2^attempts seconds, 5 minutes)`. After `10` failed attempts, `parked_at` is set so later rows keep publishing.
+- **Inbox retry and dead-lettering**: poison messages (unrecognised envelope, unknown event name, or `JsonException`/`InvalidDataException` during deserialization) are nacked (`requeue: false`) straight to `platform.events.dead` on the first delivery. Other exceptions are republished with publisher confirms to `platform.events.retry` (`x-message-ttl` of `30000` ms, dead-lettering back to `platform.events`) with `x-delivery-attempt` incremented from `1` and broker `x-death` / `x-first-death-*` headers removed before acking the original. When `x-delivery-attempt` reaches `5` (five deliveries), the consumer nacks with `requeue: false` into `platform.events.dead`.
+- **Changing `Messaging:InboxRetryDelay`**: `Messaging:InboxRetryDelay` sets the immutable RabbitMQ `x-message-ttl` argument on `platform.events.retry`. Changing it after the queue exists causes RabbitMQ to reject declaration with `PRECONDITION_FAILED`. To change the retry delay, drain `platform.events.retry`, delete `platform.events.retry`, and restart the hosts so they redeclare the queue with the new TTL.
+- **Replay parked outbox rows**: inspect `last_error`, resolve the root cause, back up the database, and clear `parked_at` and `attempts` so the publisher picks the row up again:
+
+```sql
+UPDATE platform.outbox_messages
+SET parked_at = NULL,
+    attempts = 0,
+    next_attempt_at = NULL,
+    last_error = NULL
+WHERE id = '<outbox-message-id>'
+  AND published_at IS NULL
+  AND parked_at IS NOT NULL;
+```
+
+- **Replay dead-lettered messages**: inspect the message in `platform.events.dead`, fix the underlying fault, and shovel messages from `platform.events.dead` back to `platform.events` using the RabbitMQ management UI. When `InboxConsumer` sees `x-death` history showing the message was dead-lettered or replayed from `platform.events.dead`, it resets the delivery attempt counter so replayed messages receive the full retry budget instead of dead-lettering on the first transient failure. Inbox idempotency absorbs any duplicate delivery.
+- **Metrics** (meter `AriadnevFeed.Platform.Messaging`):
+  - `ariadnevfeed.outbox.oldest_unpublished_age` (observable gauge, seconds): age of the oldest unpublished, unparked outbox row.
+  - `ariadnevfeed.outbox.parked` (observable gauge, count): number of parked outbox rows.
+  - `ariadnevfeed.outbox.publish_failures` (counter): failed outbox publish attempts.
+  - `ariadnevfeed.inbox.retries` (counter): deliveries republished to `platform.events.retry`.
+  - `ariadnevfeed.inbox.dead_lettered` (counter): deliveries routed to `platform.events.dead`.
+
+## Feed sources
+
+The ingestion host polls approved RSS 2.0 and Atom 1.0 feeds configured under `Ingestion:Sources` in `src/AriadnevFeed.Ingestion/appsettings.json` and writes discovered items to `ingestion.seen_entries` and `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) in a single transaction. The `Feed` module consumes `ingestion.feed-entry-discovered.v1` through the inbox and stores idempotent feed items in `feed.items` and `feed.sources`.
+
+### Active sources
+
+Attribution is provided by the source name and the link to the original article page. If an upstream source deletes and republishes an entry with a new GUID, it appears as a new item.
+
+| Source | Key | Feed URL | Licence | Terms | Approved on | Approved by |
+|---|---|---|---|---|---|---|
+| web.dev Blog | `web-dev-blog` | `https://web.dev/static/blog/feed.xml` | `CC-BY-4.0` | [Google Developers Site Policies](https://developers.google.com/site-policies) | 2026-11-23 | Project lead under the owner's delegated authority |
+
+- **Recorded approval required**: every entry in `Ingestion:Sources` must declare `key` (unique lowercase kebab-case), `name`, `feedUrl`, `siteUrl`, `language` (`vi` or `en`), `pollIntervalMinutes` (15 to 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (an SPDX identifier, or `terms` when permission comes from written site terms), and `termsUrl`. Optional fields: `enabled` (default `true`), `excerptPermitted` (default `true`), and `excerptMaxLength` (default `500`). Start-up validation rejects any source missing `approvedOn`, `licence`, or `termsUrl`.
+- **Stopping a source**: set `enabled` to `false` or remove the source from configuration to stop polling without deleting stored source or seen-entry history.
+- **Polite polling and limits**: requests send `User-Agent: AriadnevFeed/<version> (+https://feed.ariadnev.com)` along with `If-None-Match` and `If-Modified-Since` from stored validators, use a 5-second connect timeout and 20-second total timeout, follow at most 3 `http`/`https` redirects, and enforce a 2 MiB response limit on decompressed bytes. Feeds that publish many items on the first poll enqueue one small event per valid entry while invalid entries are skipped and counted; the outbox publisher drains at its own pace. Failures apply exponential backoff `min(interval * 2^failures, 6 hours)`.
+- **Address guard**: the feed fetcher connects directly (`UseProxy = false`) and ignores environment proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) so outbound traffic never bypasses address validation. The HTTP connect callback resolves the target host and refuses loopback, private, link-local, unique-local, and reserved IPv4/IPv6 addresses on the initial request and every redirect hop. `Ingestion:AllowPrivateAddresses` defaults to `false` and fails start-up if set to `true` outside `Development`.
+- **Metrics** (meter `AriadnevFeed.Ingestion`) and **traces** (activity source `AriadnevFeed.Ingestion`, span `poll feed source`):
+  - `ariadnevfeed.ingestion.fetches` (counter, tag `outcome`: `updated`, `not_modified`, `failed`).
+  - `ariadnevfeed.ingestion.entries_discovered` (counter): new or changed entries enqueued.
+  - `ariadnevfeed.ingestion.entries_skipped` (counter): invalid entries skipped during parsing.
+- **Feed read-model metrics** (meter `AriadnevFeed.Feed`):
+  - `ariadnevfeed.feed.items_created` (counter): new feed items stored in `feed.items`.
+  - `ariadnevfeed.feed.items_revised` (counter): existing feed items updated by a newer changed revision.
+  - `ariadnevfeed.feed.revisions_ignored` (counter): older or unchanged revisions ignored.
+
+## Sign-in
+
+The API hosts an OpenID Connect provider under `/v1/` using OpenIddict and ASP.NET Core Identity (discovery at `/v1/.well-known/openid-configuration`, JWKS at `/v1/.well-known/jwks`, endpoints at `/v1/connect/{authorize,token,userinfo,revoke,endsession}` and `/v1/connect/github/callback`). The local sign-in cookie (`__Host-ariadnev-signin`) is `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, session-only, with a 30-minute absolute lifetime.
+
+- **Local browser rule**: `__Host-` cookies require `Secure`. Chromium and Firefox accept `Secure` cookies on `http://localhost`; Safari does not. Use Chromium or Firefox for local sign-in.
+- **Never use production credentials with the local AppHost**: deployed and production environments use their own dedicated OAuth and client credentials that are never entered on a development machine. Use only disposable local or development credentials with the AppHost.
+- **Supplying credentials via shell-exported environment variables**: `SecretParameterAliases` maps POSIX environment variables onto the AppHost parameters (`Parameters:web-client-secret` from `Parameters__web_client_secret` or `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` from `Parameters__github_client_id` or `GITHUB_OAUTH_CLIENT_ID`, and `Parameters:github-client-secret` from `Parameters__github_client_secret` or `GITHUB_OAUTH_CLIENT_SECRET`) whenever the corresponding `Parameters:*` setting is unset. Export the required variables silently in your own interactive shell before starting Aspire. **Never type secret values into the Aspire dashboard parameter prompt**, because the dashboard prompt persists entered values on disk.
+- **Development sign-in (GitHub stand-in)**: starts a local GitHub stand-in server (Development only; the API refuses to start outside Development when any `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` override is set) that signs in a fixed development member without requiring a GitHub OAuth App. Exporting `ARIADNEV_WEB_CLIENT_SECRET` (or `Parameters__web_client_secret`) silently in your interactive shell and passing `-- --github-stand-in` starts the AppHost without a dashboard parameter prompt and without writing a `Parameters:web-client-secret` key under `~/.aspire/secrets/`:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+```
+
+- **Real GitHub sign-in (local development OAuth App)**: export `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GITHUB_OAUTH_CLIENT_SECRET` (or the `Parameters__*` POSIX aliases mapped by `SecretParameterAliases`) silently in your interactive shell, then start the AppHost:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+IFS= read -r -s GITHUB_OAUTH_CLIENT_ID && export GITHUB_OAUTH_CLIENT_ID
+IFS= read -r -s GITHUB_OAUTH_CLIENT_SECRET && export GITHUB_OAUTH_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
+```
+
+- **Local disk persistence and cleanup**: Aspire keeps plain copies on disk in two locations:
+  - `~/.aspire/secrets/apphost-*/` stores any parameter values entered into the Aspire dashboard prompt.
+  - `~/.aspire/dashboard/runs/*/dashboard.db` stores every resource's unmasked environment variables.
+  - After any local run using real credentials, stop the AppHost first, then remove only run folders under `~/.aspire/dashboard/runs/` containing an `AriadnevFeed-*` marker and any `~/.aspire/secrets/apphost-*/` folder holding this AppHost's `Parameters:*` keys (without printing values), leaving unrelated Aspire projects untouched:
+
+```bash
+aspire stop --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
+python3 -c '
+import json, pathlib, shutil
+home = pathlib.Path.home()
+for marker in (home / ".aspire/dashboard/runs").glob("*/AriadnevFeed-*"):
+    shutil.rmtree(marker.parent, ignore_errors=True)
+keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret"}
+for folder in (home / ".aspire/secrets").glob("apphost-*"):
+    for f in folder.glob("*.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and keys.intersection(data):
+            shutil.rmtree(folder, ignore_errors=True)
+            break
+'
+```
+
+- **HTTP `Basic` client authentication (`client_secret_basic`)**: per RFC 6749 section 2.3.1, callers authenticating to `/v1/connect/token` or `/v1/connect/revoke` with HTTP `Basic` authentication must percent-encode both `client_id` and `client_secret` (for example, `+` as `%2B` and `%` as `%25`) before joining them with `:` and Base64-encoding.
+
+## API
+
+All public REST endpoints live under `/v1`, honour `Accept` content negotiation between `application/prs.hal-forms+json` (preferred) and `application/hal+json` (returning `406` Problem Details for unsupported media types and `Vary: Accept` on every response), and return RFC 9457 `application/problem+json` for errors. The build regenerates the [OpenAPI 3.1 contract](api/openapi/v1.json).
+
+| Route | Auth | Description |
+|---|---|---|
+| `GET /v1` | none | Root resource advertising `_links.self`, templated `_links.feedItems`, `_links.me`, and `_links.openidConfiguration`. |
+| `GET /v1/feed/items` | none | Paginated feed item collection (`cursor`, `limit` 1–50, default 20) ordered newest first by `listedAt` then `id`, with `_embedded.items` and optional `_links.next`. |
+| `GET /v1/feed/items/{id}` | none | Feed item detail with `_embedded.source` (`_links.site` to the source site) and `_links.original` (`text/html`) to the publisher article. |
+| `GET /v1/me` | `Bearer` token (`api` scope) | Authenticated current user profile (`id`, `displayName`, `githubLogin`, `avatarUrl`, `_links.self`). |
+
+```bash
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/feed/items?limit=5'
+curl --fail -H 'Accept: application/hal+json' 'http://localhost:18081/v1/feed/items/<item-id>'
+curl --fail -H 'Accept: application/prs.hal-forms+json' -H "Authorization: Bearer $ACCESS_TOKEN" 'http://localhost:18081/v1/me'
+```
+
+- **Pagination**: `cursor` is opaque (maximum 200 characters); clients follow `_links.next.href` until it is absent on the last page. Cursors remain valid while new items arrive at the head of the feed.
+- **Caching**: `GET /v1`, `GET /v1/feed/items`, and `GET /v1/feed/items/{id}` send `Cache-Control: public, max-age=60` with a strong `ETag` and return `304 Not Modified` when `If-None-Match` matches. `GET /v1/me` sends `Cache-Control: private, no-store`, `Vary: Authorization, Accept`, and no `ETag`.
 
 ## Dependency licences
 

@@ -1,3 +1,5 @@
+using AriadnevFeed.Infrastructure.Feed;
+using AriadnevFeed.Infrastructure.Ingestion;
 using AriadnevFeed.Infrastructure.Platform;
 using AriadnevFeed.ServiceDefaults;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -16,6 +18,10 @@ public static class IngestionHost
         builder.AddServiceDefaults();
         builder.Services.AddPlatform();
         builder.Services.AddPlatformMessaging();
+        builder.Services.AddIngestionModule(builder.Configuration);
+        builder.Services.AddFeedModule();
+        builder.Services.AddFeedConsumer();
+        builder.Services.AddHostedService<SourcePollingService>();
         builder.Services.AddGrpc();
         builder.Services.AddGrpcHealthChecks();
 
@@ -39,6 +45,11 @@ public static class IngestionHost
         configure?.Invoke(builder);
         var app = builder.Build();
         app.MapHealthEndpoints();
+        if (app.Configuration.GetValue<int?>("HealthPort") is { } healthPort)
+        {
+            app.MapReadinessEndpoint(healthPort, requireHost: false);
+        }
+
         app.MapGrpcHealthChecksService();
         app.MapGrpcService<StatusService>();
         return app;

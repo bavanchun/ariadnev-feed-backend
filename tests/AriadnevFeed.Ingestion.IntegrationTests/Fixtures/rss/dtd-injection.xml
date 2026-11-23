@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rss [
+  <!ENTITY xxe SYSTEM "file:///etc/passwd">
+]>
+<rss version="2.0">
+  <channel>
+    <title>Malicious DTD Feed</title>
+    <link>https://sample.example.com/</link>
+    <item>
+      <guid>dtd-1</guid>
+      <title>&xxe;</title>
+      <link>https://sample.example.com/dtd</link>
+    </item>
+  </channel>
+</rss>

@@ -12,6 +12,8 @@
     <PackageReference Include="Grpc.Net.ClientFactory" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" PrivateAssets="all" />
+    <PackageReference Include="OpenIddict.AspNetCore" />
+    <PackageReference Include="OpenIddict.Client.WebIntegration" />
     <PackageReference Include="Scalar.AspNetCore" />
   </ItemGroup>
   <Target Name="CopyOpenApiContract" AfterTargets="GenerateOpenApiDocuments">
