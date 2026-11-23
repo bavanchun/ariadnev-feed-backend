@@ -46,6 +46,73 @@ public sealed class HttpFeedFetcherIntegrationTests
     }
 
     [Fact]
+    public void AddressGuardInterleavesAddressFamiliesForHappyEyeballs()
+    {
+        var v6First = IPAddress.Parse("2001:4860:4802:32::1b");
+        var v6Second = IPAddress.Parse("2001:4860:4802:34::1b");
+        var v4First = IPAddress.Parse("216.239.32.27");
+        var v4Second = IPAddress.Parse("216.239.34.27");
+
+        var ordered = AddressGuard.OrderForHappyEyeballs([v6First, v6Second, v4First, v4Second]);
+
+        Assert.Equal([v6First, v4First, v6Second, v4Second], ordered);
+    }
+
+    [Fact]
+    public async Task AddressGuardFallsBackWhenFirstAddressStallsAndRejectsMixedPrivateResolutions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var publicV6 = IPAddress.Parse("2001:4860:4802:32::1b");
+        var publicV4 = IPAddress.Parse("216.239.32.27");
+        var privateV4 = IPAddress.Parse("127.0.0.1");
+
+        var mixedConnectCalls = 0;
+        var blocked = await Assert.ThrowsAnyAsync<Exception>(async () =>
+            await AddressGuard.ConnectToAddressesAsync(
+                [publicV6, privateV4],
+                443,
+                allowPrivateAddresses: false,
+                TimeSpan.FromMilliseconds(50),
+                (_, _, _) =>
+                {
+                    Interlocked.Increment(ref mixedConnectCalls);
+                    return ValueTask.FromResult<Stream>(new MemoryStream());
+                },
+                token).ConfigureAwait(false));
+        Assert.Equal("BlockedFeedAddressException", blocked.GetType().Name);
+        Assert.Equal(0, mixedConnectCalls);
+
+        var stalledCanceled = false;
+        using var winnerStream = new MemoryStream();
+        await using var connected = await AddressGuard.ConnectToAddressesAsync(
+            [publicV6, publicV4],
+            443,
+            allowPrivateAddresses: false,
+            TimeSpan.FromMilliseconds(50),
+            async (address, _, ct) =>
+            {
+                if (address.Equals(publicV6))
+                {
+                    try
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        stalledCanceled = true;
+                        throw;
+                    }
+                }
+
+                return winnerStream;
+            },
+            token);
+
+        Assert.Same(winnerStream, connected);
+        Assert.True(stalledCanceled);
+    }
+
+    [Fact]
     public async Task FetchesRssWithHeadersAndHandlesConditionalNotModified()
     {
         var token = TestContext.Current.CancellationToken;

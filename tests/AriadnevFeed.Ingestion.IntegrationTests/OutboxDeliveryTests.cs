@@ -88,6 +88,7 @@ public sealed class OutboxDeliveryTests(PlatformContainers platform) : IClassFix
         {
             app.Configuration.AddInMemoryCollection(settings);
             app.WebHost.UseUrls("http://127.0.0.1:0");
+            Feed.TestHostExtensions.DisableBackgroundPolling(app.Services);
             app.Services.Configure<MessagingOptions>(options =>
             {
                 options.OutboxBackoffBase = TimeSpan.FromMilliseconds(20);

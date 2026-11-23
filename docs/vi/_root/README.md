@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: f496861564faea1ef8007f4eb58dd6b1b914fb191d4f8930a9cf6456b354cd0b
+source_sha256: a459d31804f6d20ab7acacbeb1c036614b9a3979bfe4c39db25bddcba8486acb
 ---
 
 # Backend AriadnevFeed
@@ -92,7 +92,15 @@ WHERE id = '<outbox-message-id>'
 
 ## Nguồn tin
 
-Dịch vụ thu thập định kỳ lấy dữ liệu từ các nguồn RSS 2.0 và Atom 1.0 đã được phê duyệt trong `Ingestion:Sources` của tệp `src/AriadnevFeed.Ingestion/appsettings.json`, đồng thời ghi các mục mới phát hiện vào `ingestion.seen_entries` và `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) trong cùng một giao dịch.
+Dịch vụ thu thập định kỳ lấy dữ liệu từ các nguồn RSS 2.0 và Atom 1.0 đã được phê duyệt trong `Ingestion:Sources` của tệp `src/AriadnevFeed.Ingestion/appsettings.json`, đồng thời ghi các mục mới phát hiện vào `ingestion.seen_entries` và `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) trong cùng một giao dịch. Module `Feed` tiêu thụ `ingestion.feed-entry-discovered.v1` qua inbox và lưu các mục tin lũy đẳng vào `feed.items` và `feed.sources`.
+
+### Nguồn đang hoạt động
+
+Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn tới trang bài viết gốc. Nếu nguồn gốc xóa và đăng lại một bài viết với GUID mới, bài đó sẽ xuất hiện như một mục tin mới.
+
+| Nguồn | Khóa | URL nguồn tin | Giấy phép | Điều khoản | Ngày duyệt | Người duyệt |
+|---|---|---|---|---|---|---|
+| web.dev Blog | `web-dev-blog` | `https://web.dev/static/blog/feed.xml` | `CC-BY-4.0` | [Google Developers Site Policies](https://developers.google.com/site-policies) | 2026-11-23 | Trưởng dự án theo ủy quyền của chủ sở hữu |
 
 - **Yêu cầu ghi nhận phê duyệt**: mỗi mục trong `Ingestion:Sources` phải khai báo `key` (chuỗi kebab-case chữ thường duy nhất), `name`, `feedUrl`, `siteUrl`, `language` (`vi` hoặc `en`), `pollIntervalMinutes` (15 đến 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (mã SPDX, hoặc `terms` khi quyền sử dụng dựa trên điều khoản bằng văn bản của trang), và `termsUrl`. Các trường tùy chọn: `enabled` (mặc định `true`), `excerptPermitted` (mặc định `true`), và `excerptMaxLength` (mặc định `500`). Kiểm tra cấu hình khi khởi động sẽ từ chối mọi nguồn thiếu `approvedOn`, `licence`, hoặc `termsUrl`.
 - **Dừng một nguồn**: đặt `enabled` thành `false` hoặc xóa nguồn khỏi cấu hình để ngừng lấy dữ liệu mà không xóa lịch sử nguồn hay các mục đã ghi nhận.
@@ -102,6 +110,10 @@ Dịch vụ thu thập định kỳ lấy dữ liệu từ các nguồn RSS 2.0 
   - `ariadnevfeed.ingestion.fetches` (counter, thẻ `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): số mục mới hoặc đã thay đổi được đưa vào outbox.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): số mục không hợp lệ bị bỏ qua khi phân tích.
+- **Chỉ số mô hình đọc tin** (meter `AriadnevFeed.Feed`):
+  - `ariadnevfeed.feed.items_created` (counter): số mục tin mới được lưu vào `feed.items`.
+  - `ariadnevfeed.feed.items_revised` (counter): số mục tin hiện có được cập nhật từ phiên bản mới hơn có thay đổi.
+  - `ariadnevfeed.feed.revisions_ignored` (counter): số phiên bản cũ hơn hoặc không thay đổi bị bỏ qua.
 
 ## Đăng nhập
 

@@ -3,6 +3,7 @@ using AriadnevFeed.Application;
 using AriadnevFeed.Application.Platform;
 using AriadnevFeed.Contracts.Ingestion.V1;
 using AriadnevFeed.Infrastructure.Platform;
+using AriadnevFeed.Ingestion.IntegrationTests.Feed;
 using AriadnevFeed.Tests.Support;
 using Grpc.Health.V1;
 using Grpc.Net.Client;
@@ -36,6 +37,7 @@ public sealed class MessagingTests(PlatformContainers platform) : IClassFixture<
         {
             app.Configuration.AddInMemoryCollection(platform.ConnectionSettings);
             app.WebHost.UseUrls("http://127.0.0.1:0");
+            app.Services.DisableBackgroundPolling();
             app.Services.AddCommand<RecordState, RecordStateHandler>();
             app.Services.AddIntegrationEvent<StateRecorded, StateRecordedProcessor>();
         });

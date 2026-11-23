@@ -180,7 +180,7 @@ public sealed class IngestionPipelineIntegrationTests(PlatformContainers platfor
                 options.ReconnectDelay = TimeSpan.FromMilliseconds(50);
                 options.InboxRetryDelay = TimeSpan.FromMilliseconds(200);
             });
-            app.Services.AddIntegrationEvent<FeedEntryDiscovered, DiscoveredEntryRecorder>();
+            app.Services.AddScoped<IIntegrationEventProcessor<FeedEntryDiscovered>, DiscoveredEntryRecorder>();
         });
     }
 
