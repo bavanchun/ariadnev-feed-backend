@@ -52,7 +52,11 @@ public sealed class HalResultsTests
     [Fact]
     public async Task IdenticalBodiesAcrossRepresentationsProduceDistinctStrongETagsAndDoNotCrossMatch()
     {
-        var resource = new Resource(new RootLinks(new Link("/v1")));
+        var resource = new RootResource(new RootLinks(
+            Self: new Link("/v1"),
+            FeedItems: new Link("/v1/feed/items{?cursor,limit}", Templated: true),
+            Me: new Link("/v1/me"),
+            OpenIdConfiguration: new Link("/v1/.well-known/openid-configuration", Type: "application/json")));
 
         var formsContext = CreateHttpContext(HalNegotiation.HalForms);
         await HalResults.Ok(formsContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(formsContext);
@@ -282,15 +286,19 @@ public sealed class HalResultsTests
         {
             Converters = { new ResourceConverter(includeTemplates: true) },
         };
-        var original = new Resource(
-            new RootLinks(new Link("/v1")),
+        var original = new RootResource(
+            new RootLinks(
+                new Link("/v1"),
+                new Link("/v1/feed/items{?cursor,limit}", Templated: true),
+                new Link("/v1/me"),
+                new Link("/v1/.well-known/openid-configuration", Type: "application/json")),
             Templates: new Dictionary<string, Template>(StringComparer.Ordinal)
             {
                 ["default"] = new("POST", "/v1/items", [new TemplateProperty("title", Required: true)]),
             });
 
         var json = JsonSerializer.Serialize(original, options);
-        var deserialized = JsonSerializer.Deserialize<Resource>(json, options);
+        var deserialized = JsonSerializer.Deserialize<RootResource>(json, options);
 
         Assert.NotNull(deserialized);
         Assert.Equal("/v1", deserialized.Links.Self.Href);
@@ -332,23 +340,25 @@ public sealed class HalResultsTests
         };
         var child = new SampleChildResource(
             "Nested",
-            new RootLinks(new Link("/v1/sample/child")),
+            new SampleLinks(new Link("/v1/sample/child")),
             Templates: templates);
 
         return new SampleResource(
             "Example",
             Summary: null,
             OptionalNote: null,
-            new RootLinks(new Link("/v1/sample")),
+            new SampleLinks(new Link("/v1/sample")),
             new SampleEmbedded(child),
             templates);
     }
+
+    private sealed record SampleLinks([property: JsonRequired] Link Self);
 
     private sealed record SampleEmbedded(SampleChildResource Child);
 
     private sealed record SampleChildResource(
         string Title,
-        [property: JsonPropertyName("_links"), JsonRequired] RootLinks Links,
+        [property: JsonPropertyName("_links"), JsonRequired] SampleLinks Links,
         [property: JsonPropertyName("_templates"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         IReadOnlyDictionary<string, Template>? Templates = null) : IHalResource
     {
@@ -359,7 +369,7 @@ public sealed class HalResultsTests
         string Title,
         string? Summary,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OptionalNote,
-        [property: JsonPropertyName("_links"), JsonRequired] RootLinks Links,
+        [property: JsonPropertyName("_links"), JsonRequired] SampleLinks Links,
         [property: JsonPropertyName("_embedded"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         SampleEmbedded? Embedded = null,
         [property: JsonPropertyName("_templates"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

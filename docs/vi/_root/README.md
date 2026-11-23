@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 914ea30dc459b8bb586ad0706c85d01e53dae23692654275f373395e535b28c4
+source_sha256: e37ab546eb3352d609204c47a53f8ea8fc8b4026015f311cf77b9b9d6a0572ba
 ---
 
 # Backend AriadnevFeed
@@ -143,6 +143,27 @@ ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_ID -- \
 ak secrets run --env SECRET=GITHUB_OAUTH_CLIENT_SECRET -- \
   sh -c 'dotnet user-secrets set "Parameters:github-client-secret" "$SECRET" --project src/AriadnevFeed.AppHost'
 ```
+
+## API
+
+Mọi endpoint REST công khai đều đặt dưới `/v1`, tuân thủ thương lượng nội dung qua `Accept` giữa `application/prs.hal-forms+json` (ưu tiên) và `application/hal+json` (trả về `406` Problem Details khi loại nội dung không được hỗ trợ và luôn gửi `Vary: Accept`), đồng thời dùng RFC 9457 `application/problem+json` cho các phản hồi lỗi. Quá trình build sẽ sinh lại [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json).
+
+| Đường dẫn | Xác thực | Mô tả |
+|---|---|---|
+| `GET /v1` | không | Tài nguyên gốc cung cấp `_links.self`, `_links.feedItems` dạng template, `_links.me`, và `_links.openidConfiguration`. |
+| `GET /v1/feed/items` | không | Danh sách mục tin phân trang (`cursor`, `limit` 1–50, mặc định 20), sắp xếp mới nhất trước theo `listedAt` rồi đến `id`, kèm `_embedded.items` và `_links.next` khi còn trang kế. |
+| `GET /v1/feed/items/{id}` | không | Chi tiết một mục tin kèm `_embedded.source` (`_links.site` tới trang nguồn) và `_links.original` (`text/html`) tới bài viết gốc. |
+| `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `_links.self`). |
+
+```bash
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/feed/items?limit=5'
+curl --fail -H 'Accept: application/hal+json' 'http://localhost:18081/v1/feed/items/<item-id>'
+curl --fail -H 'Accept: application/prs.hal-forms+json' -H "Authorization: Bearer $ACCESS_TOKEN" 'http://localhost:18081/v1/me'
+```
+
+- **Phân trang**: `cursor` là chuỗi mờ (tối đa 200 ký tự); client chỉ cần đi theo `_links.next.href` cho đến khi trường này không còn ở trang cuối. Cursor vẫn giữ nguyên hiệu lực khi có mục tin mới xuất hiện ở đầu danh sách.
+- **Lưu đệm (caching)**: `GET /v1`, `GET /v1/feed/items`, và `GET /v1/feed/items/{id}` gửi `Cache-Control: public, max-age=60` kèm `ETag` mạnh và trả về `304 Not Modified` khi khớp `If-None-Match`. `GET /v1/me` gửi `Cache-Control: private, no-store`, `Vary: Authorization, Accept`, và không gửi `ETag`.
 
 ## Giấy phép phụ thuộc
 

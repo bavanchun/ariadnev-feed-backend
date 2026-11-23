@@ -28,7 +28,7 @@ public sealed class OpenApiContractTests
         Assert.True(content.TryGetProperty("application/hal+json", out _));
 
         var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
-        var resourceSchema = schemas.GetProperty("Resource");
+        var resourceSchema = schemas.GetProperty("RootResource");
         var resourceRequired = resourceSchema.GetProperty("required").EnumerateArray().Select(static item => item.GetString()).ToArray();
         Assert.Contains("_links", resourceRequired, StringComparer.Ordinal);
         Assert.DoesNotContain("_embedded", resourceRequired, StringComparer.Ordinal);
