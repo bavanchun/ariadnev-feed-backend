@@ -50,9 +50,10 @@ var ingestion = builder.AddDotnetProject("ingestion", ingestionProject)
     .WaitFor(grafana)
     .WithEnvironment("OTEL_EXPORTER_OTLP_ENDPOINT", grafana.GetEndpoint("otlp"))
     .WithEnvironment("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
-    .WithHttpHealthCheck("/v1/health", endpointName: "http");
+    .WithHttpHealthCheck("/v1/health/ready", endpointName: "http");
 
 builder.AddDotnetProject("api", "../AriadnevFeed.Api/AriadnevFeed.Api.csproj")
+    .WithHttpEndpoint(name: "management", env: "ManagementPort", isProxied: false)
     .WithReference(ingestion).WaitFor(ingestion)
     .WithReference(database).WaitFor(database)
     .WithReference(valkey).WaitFor(valkey)
@@ -60,6 +61,6 @@ builder.AddDotnetProject("api", "../AriadnevFeed.Api/AriadnevFeed.Api.csproj")
     .WaitFor(grafana)
     .WithEnvironment("OTEL_EXPORTER_OTLP_ENDPOINT", grafana.GetEndpoint("otlp"))
     .WithEnvironment("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
-    .WithHttpHealthCheck("/v1/health", endpointName: "http");
+    .WithHttpHealthCheck("/v1/health/ready", endpointName: "management");
 
 await builder.Build().RunAsync().ConfigureAwait(false);

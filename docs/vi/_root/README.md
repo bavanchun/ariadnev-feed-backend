@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 7216d76bf6892e4f3a66f4dcfbd7ca8c93cd66b275822e297cbc918961c747b7
+source_sha256: f81f05980f53f625243da93e7d97a670e3fcd4930096a251520cf3538cbbb399
 ---
 
 # Backend AriadnevFeed
@@ -34,12 +34,15 @@ Từ thư mục gốc backend, chạy AppHost:
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
 
-API lắng nghe ở `http://localhost:18081`. Dịch vụ thu thập phục vụ gRPC ở cổng `18085` và health check HTTP ở cổng `18082`. Dashboard Aspire mở riêng, hiển thị các địa chỉ container và telemetry. API phục vụ Scalar ở `/v1/reference` trong môi trường Development.
+API lắng nghe ở `http://localhost:18081` và đồng thời mở một listener quản trị nội bộ trên loopback với cổng hiển thị ở mục endpoint `management` của API trên dashboard Aspire. Dịch vụ thu thập phục vụ gRPC ở cổng `18085` và health check HTTP ở cổng `18082`. Dashboard Aspire mở riêng, hiển thị các địa chỉ container, management và telemetry. API phục vụ Scalar ở `/v1/reference` trong môi trường Development.
+
+Đường dẫn công khai `/v1/health` (và `/v1/alive`) là kiểm tra liveness nhẹ không chạy các probe phụ thuộc, nhờ đó các yêu cầu chưa xác thực không thể lan tỏa sang PostgreSQL, Valkey hay RabbitMQ. Kiểm tra sẵn sàng phụ thuộc chỉ đặt tại `/v1/health/ready` trên listener quản trị hoặc health nội bộ của từng dịch vụ (được cache ngắn hạn, chỉ trả về trạng thái tổng và trạng thái từng mục kiểm tra). Khi triển khai production, phải gắn listener quản trị vào mạng nội bộ và không bao giờ công khai ra bên ngoài.
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' http://localhost:18081/v1
 curl --fail http://localhost:18081/v1/health
-curl --fail http://localhost:18082/v1/health
+curl --fail http://localhost:<management-port>/v1/health/ready
+curl --fail http://localhost:18082/v1/health/ready
 k6 run load/smoke.js
 ```
 

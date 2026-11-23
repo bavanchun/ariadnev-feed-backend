@@ -37,9 +37,45 @@ builder.Services.AddGrpcClient<IngestionStatus.IngestionStatusClient>(options =>
     options.Address = new Uri("http://_grpc.ingestion"));
 
 var app = builder.Build();
+var managementPort = app.Configuration.GetValue<int?>("ManagementPort");
+if (managementPort is > 0 and <= 65535)
+{
+    var port = managementPort.Value;
+    var managementHost = app.Configuration["ManagementHost"];
+    var host = string.IsNullOrWhiteSpace(managementHost) ? "127.0.0.1" : managementHost;
+    var managementUrl = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"http://{host}:{port}");
+    if (app.Urls.Count == 0)
+    {
+        var configuredUrls = app.Configuration[WebHostDefaults.ServerUrlsKey];
+        if (!string.IsNullOrWhiteSpace(configuredUrls))
+        {
+            foreach (var url in configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                app.Urls.Add(url);
+            }
+        }
+        else if (app.Configuration["http_ports"] is { } httpPorts && !string.IsNullOrWhiteSpace(httpPorts))
+        {
+            foreach (var httpPort in httpPorts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                app.Urls.Add($"http://*:{httpPort}");
+            }
+        }
+    }
+
+    if (!app.Urls.Contains(managementUrl, StringComparer.OrdinalIgnoreCase))
+    {
+        app.Urls.Add(managementUrl);
+    }
+}
+
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.MapHealthEndpoints();
+if (managementPort is > 0 and <= 65535)
+{
+    app.MapReadinessEndpoint(managementPort.Value, requireHost: true);
+}
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi("/v1/openapi/{documentName}.json");
