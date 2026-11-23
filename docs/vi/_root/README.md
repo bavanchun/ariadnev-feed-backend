@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: a459d31804f6d20ab7acacbeb1c036614b9a3979bfe4c39db25bddcba8486acb
+source_sha256: 914ea30dc459b8bb586ad0706c85d01e53dae23692654275f373395e535b28c4
 ---
 
 # Backend AriadnevFeed
@@ -38,6 +38,10 @@ API lắng nghe ở `http://localhost:18081` và đồng thời mở một liste
 
 Đường dẫn công khai `/v1/health` (và `/v1/alive`) là kiểm tra liveness nhẹ không chạy các probe phụ thuộc, nhờ đó các yêu cầu chưa xác thực không thể lan tỏa sang PostgreSQL, Valkey hay RabbitMQ. Kiểm tra sẵn sàng phụ thuộc chỉ đặt tại `/v1/health/ready` trên listener quản trị hoặc health nội bộ của từng dịch vụ (được cache ngắn hạn, chỉ trả về trạng thái tổng và trạng thái từng mục kiểm tra). Khi triển khai production, phải gắn listener quản trị vào mạng nội bộ và không bao giờ công khai ra bên ngoài.
 
+Listener quản trị của API được cấu hình bằng `ManagementPort` (cổng tùy chọn từ `1`–`65535`, mặc định không đặt và do Aspire AppHost cấp khi chạy local) và `ManagementHost` (mặc định `127.0.0.1`). Khi `ManagementPort` không được đặt, `/v1/health/ready` sẽ không được mở. Khi `ManagementPort` được đặt, API giữ nguyên các URL listener công khai từ `urls`/`ASPNETCORE_URLS`, `http_ports`, hoặc `https_ports`, và dừng khởi động ngay nếu không có cấu hình listener công khai nào trong số đó.
+
+Các endpoint tài nguyên của API thương lượng định dạng `application/prs.hal-forms+json` (có `_templates`) và `application/hal+json` (không có `_templates`), trả về `Vary: Accept`, và tính `ETag` mạnh từ cả media type đã thương lượng lẫn nội dung đã tuần tự hóa để mỗi biểu diễn được xác thực độc lập qua `If-None-Match`. Client gửi `Accept: application/json` sẽ nhận `200 OK` với `Content-Type: application/prs.hal-forms+json` như một biểu diễn HAL-FORMS tương thích JSON.
+
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' http://localhost:18081/v1
 curl --fail http://localhost:18081/v1/health
@@ -69,6 +73,7 @@ Các sự kiện tích hợp dùng outbox giao dịch (`platform.outbox_messages
 - **Đảm bảo gửi nhận**: sự kiện được ghi vào `platform.outbox_messages` trong cùng giao dịch PostgreSQL với thay đổi trạng thái và được phát với xác nhận publisher (`mandatory: true`), đảm bảo gửi ít nhất một lần. `InboxConsumer` nhận với `BasicQos` prefetch `1` và ghi mã thông điệp vào `platform.inbox_messages` trong cùng giao dịch với bộ xử lý, giúp hiệu ứng xử lý lũy đẳng khi gửi lại. Ngữ cảnh W3C `traceparent` và `tracestate` được lưu trên bản ghi outbox, truyền qua header thông điệp và theo vết qua `AriadnevFeed.Platform.Messaging` (`send platform.events` và `process platform.events`).
 - **Thử lại và tạm dừng outbox**: mỗi lần phát thất bại (ngoại lệ, broker nack, mandatory return hoặc đóng kênh) sẽ tăng `attempts`, ghi loại ngoại lệ và thông báo (cắt tối đa 500 ký tự, không bao giờ ghi payload) vào `last_error`, và đặt `next_attempt_at` theo độ trễ lũy thừa `min(2^attempts giây, 5 phút)`. Sau `10` lần thất bại, `parked_at` được gán để các bản ghi sau tiếp tục được phát.
 - **Thử lại và dead-letter inbox**: thông điệp lỗi định dạng (phong bì không hợp lệ, tên sự kiện chưa biết, hoặc `JsonException`/`InvalidDataException` khi giải tuần tự) bị nack (`requeue: false`) thẳng sang `platform.events.dead` ngay lần giao đầu tiên. Các ngoại lệ khác được phát lại có xác nhận sang `platform.events.retry` (`x-message-ttl` là `30000` ms, dead-letter quay lại `platform.events`) với `x-delivery-attempt` tăng từ `1` và bỏ các header `x-death` / `x-first-death-*` của broker trước khi ack bản gốc. Khi `x-delivery-attempt` đạt `5` (năm lần giao), consumer nack với `requeue: false` sang `platform.events.dead`.
+- **Thay đổi `Messaging:InboxRetryDelay`**: `Messaging:InboxRetryDelay` thiết lập tham số hàng đợi RabbitMQ `x-message-ttl` bất biến trên `platform.events.retry`. Việc đổi giá trị này sau khi hàng đợi đã được tạo sẽ khiến RabbitMQ từ chối khai báo với lỗi `PRECONDITION_FAILED`. Để đổi thời gian chờ thử lại, hãy xả hết thông điệp trong `platform.events.retry`, xóa hàng đợi `platform.events.retry`, rồi khởi động lại các dịch vụ để khai báo lại hàng đợi với TTL mới.
 - **Phát lại bản ghi outbox bị tạm dừng**: xem `last_error`, khắc phục nguyên nhân gốc, sao lưu cơ sở dữ liệu rồi xóa `parked_at` và `attempts` để publisher xử lý lại:
 
 ```sql
@@ -82,7 +87,7 @@ WHERE id = '<outbox-message-id>'
   AND parked_at IS NOT NULL;
 ```
 
-- **Phát lại thông điệp trong dead-letter queue**: kiểm tra thông điệp trong `platform.events.dead`, sửa lỗi nền tảng rồi dùng RabbitMQ management UI tạo shovel đẩy thông điệp từ `platform.events.dead` trở lại `platform.events`. Tính lũy đẳng của inbox sẽ bỏ qua mọi bản trùng lặp.
+- **Phát lại thông điệp trong dead-letter queue**: kiểm tra thông điệp trong `platform.events.dead`, sửa lỗi nền tảng rồi dùng RabbitMQ management UI tạo shovel đẩy thông điệp từ `platform.events.dead` trở lại `platform.events`. Khi `InboxConsumer` nhận thấy lịch sử `x-death` cho biết thông điệp đã bị đưa vào hoặc phát lại từ `platform.events.dead`, bộ đếm số lần giao sẽ được đặt lại để thông điệp phát lại nhận đủ ngân sách thử lại thay vì bị dead-letter ngay ở lỗi tạm thời đầu tiên. Tính lũy đẳng của inbox sẽ bỏ qua mọi bản trùng lặp.
 - **Chỉ số đo lường** (meter `AriadnevFeed.Platform.Messaging`):
   - `ariadnevfeed.outbox.oldest_unpublished_age` (observable gauge, giây): tuổi của bản ghi outbox cũ nhất chưa phát và chưa tạm dừng.
   - `ariadnevfeed.outbox.parked` (observable gauge, số lượng): số bản ghi outbox đang tạm dừng.

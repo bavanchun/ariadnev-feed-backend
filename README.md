@@ -33,6 +33,10 @@ The API listens at `http://localhost:18081` and also binds an internal loopback 
 
 Public `/v1/health` (and `/v1/alive`) is a cheap liveness check that runs no dependency probes, so unauthenticated requests cannot fan out into PostgreSQL, Valkey, or RabbitMQ. Dependency readiness checks live at `/v1/health/ready` on each host's internal management or health listener only (cached briefly, returning only overall and per-check statuses). Production deployments must bind the management listener to an internal network and never publish it publicly.
 
+The API management listener is configured with `ManagementPort` (optional port `1`–`65535`, unset by default and supplied by the Aspire AppHost) and `ManagementHost` (default `127.0.0.1`). When `ManagementPort` is unset, `/v1/health/ready` is not exposed. When `ManagementPort` is set, the API preserves public listener URLs from `urls`/`ASPNETCORE_URLS`, `http_ports`, or `https_ports`, and fails fast at start-up if none of those public listener settings is configured.
+
+API resource endpoints negotiate `application/prs.hal-forms+json` (with `_templates`) and `application/hal+json` (without `_templates`), emit `Vary: Accept`, and compute strong `ETag` values over both the negotiated media type and the serialized body so each representation validates independently with `If-None-Match`. Clients sending `Accept: application/json` receive `200 OK` with `Content-Type: application/prs.hal-forms+json` as a JSON-compatible HAL-FORMS representation.
+
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' http://localhost:18081/v1
 curl --fail http://localhost:18081/v1/health
@@ -64,6 +68,7 @@ Integration events use a transactional outbox (`platform.outbox_messages`) and a
 - **Delivery guarantees**: events are written to `platform.outbox_messages` in the same PostgreSQL transaction as the state change and published with publisher confirms (`mandatory: true`), providing at-least-once delivery. `InboxConsumer` consumes with `BasicQos` prefetch `1` and inserts the message ID into `platform.inbox_messages` in the same transaction as the handler, making consumer effects idempotent under redelivery. W3C `traceparent` and `tracestate` context is stored on the outbox row, propagated in message headers, and traced through `AriadnevFeed.Platform.Messaging` (`send platform.events` and `process platform.events`).
 - **Outbox retry and parking**: a failed publish (exception, broker nack, mandatory return, or channel close) increments `attempts`, records the exception type and message (truncated to 500 characters, never the payload) in `last_error`, and schedules `next_attempt_at` with exponential backoff `min(2^attempts seconds, 5 minutes)`. After `10` failed attempts, `parked_at` is set so later rows keep publishing.
 - **Inbox retry and dead-lettering**: poison messages (unrecognised envelope, unknown event name, or `JsonException`/`InvalidDataException` during deserialization) are nacked (`requeue: false`) straight to `platform.events.dead` on the first delivery. Other exceptions are republished with publisher confirms to `platform.events.retry` (`x-message-ttl` of `30000` ms, dead-lettering back to `platform.events`) with `x-delivery-attempt` incremented from `1` and broker `x-death` / `x-first-death-*` headers removed before acking the original. When `x-delivery-attempt` reaches `5` (five deliveries), the consumer nacks with `requeue: false` into `platform.events.dead`.
+- **Changing `Messaging:InboxRetryDelay`**: `Messaging:InboxRetryDelay` sets the immutable RabbitMQ `x-message-ttl` argument on `platform.events.retry`. Changing it after the queue exists causes RabbitMQ to reject declaration with `PRECONDITION_FAILED`. To change the retry delay, drain `platform.events.retry`, delete `platform.events.retry`, and restart the hosts so they redeclare the queue with the new TTL.
 - **Replay parked outbox rows**: inspect `last_error`, resolve the root cause, back up the database, and clear `parked_at` and `attempts` so the publisher picks the row up again:
 
 ```sql
@@ -77,7 +82,7 @@ WHERE id = '<outbox-message-id>'
   AND parked_at IS NOT NULL;
 ```
 
-- **Replay dead-lettered messages**: inspect the message in `platform.events.dead`, fix the underlying fault, and shovel messages from `platform.events.dead` back to `platform.events` using the RabbitMQ management UI. Inbox idempotency absorbs any duplicate delivery.
+- **Replay dead-lettered messages**: inspect the message in `platform.events.dead`, fix the underlying fault, and shovel messages from `platform.events.dead` back to `platform.events` using the RabbitMQ management UI. When `InboxConsumer` sees `x-death` history showing the message was dead-lettered or replayed from `platform.events.dead`, it resets the delivery attempt counter so replayed messages receive the full retry budget instead of dead-lettering on the first transient failure. Inbox idempotency absorbs any duplicate delivery.
 - **Metrics** (meter `AriadnevFeed.Platform.Messaging`):
   - `ariadnevfeed.outbox.oldest_unpublished_age` (observable gauge, seconds): age of the oldest unpublished, unparked outbox row.
   - `ariadnevfeed.outbox.parked` (observable gauge, count): number of parked outbox rows.

@@ -56,13 +56,30 @@ if (managementPort is > 0 and <= 65535)
                 app.Urls.Add(url);
             }
         }
-        else if (app.Configuration["http_ports"] is { } httpPorts && !string.IsNullOrWhiteSpace(httpPorts))
+        else
         {
-            foreach (var httpPort in httpPorts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            if (app.Configuration["http_ports"] is { } httpPorts && !string.IsNullOrWhiteSpace(httpPorts))
             {
-                app.Urls.Add($"http://*:{httpPort}");
+                foreach (var httpPort in httpPorts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    app.Urls.Add($"http://*:{httpPort}");
+                }
+            }
+
+            if (app.Configuration["https_ports"] is { } httpsPorts && !string.IsNullOrWhiteSpace(httpsPorts))
+            {
+                foreach (var httpsPort in httpsPorts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    app.Urls.Add($"https://*:{httpsPort}");
+                }
             }
         }
+    }
+
+    if (app.Urls.Count == 0)
+    {
+        throw new InvalidOperationException(
+            "ManagementPort requires at least one public listener configured via urls/ASPNETCORE_URLS, http_ports, or https_ports.");
     }
 
     if (!app.Urls.Contains(managementUrl, StringComparer.OrdinalIgnoreCase))

@@ -22,7 +22,6 @@ public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider ser
         var contexts = ResolveModuleContexts();
         var dbConnection = await connection.GetOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var transaction = await dbConnection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var committed = false;
         var enlisted = new List<DbContext>(contexts.Length);
 
         await using (transaction.ConfigureAwait(false))
@@ -39,11 +38,10 @@ public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider ser
                 await action(cancellationToken).ConfigureAwait(false);
                 await SaveChangesAsync(enlisted, cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-                committed = true;
             }
             catch
             {
-                await RollBackOnFailureAsync(transaction, enlisted, committed).ConfigureAwait(false);
+                await RollBackOnFailureAsync(transaction, enlisted).ConfigureAwait(false);
                 throw;
             }
             finally
@@ -65,16 +63,11 @@ public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider ser
         }
     }
 
-    private static async Task RollBackOnFailureAsync(NpgsqlTransaction transaction, List<DbContext> enlisted, bool committed)
+    private static async Task RollBackOnFailureAsync(NpgsqlTransaction transaction, List<DbContext> enlisted)
     {
         foreach (var context in enlisted)
         {
             context.ChangeTracker.Clear();
-        }
-
-        if (committed)
-        {
-            return;
         }
 
         try

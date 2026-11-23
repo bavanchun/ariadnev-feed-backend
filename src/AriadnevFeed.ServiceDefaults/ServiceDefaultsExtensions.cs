@@ -31,7 +31,6 @@ public static class ServiceDefaultsExtensions
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddNpgsql()
-                .AddSource("RabbitMQ.Client.*")
                 .AddSource("AriadnevFeed.*"))
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()
