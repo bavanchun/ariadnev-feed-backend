@@ -53,6 +53,34 @@ bash tools/check-licences.sh
 
 Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`.
 
+## Messaging
+
+Integration events use a transactional outbox (`platform.outbox_messages`) and an idempotent inbox (`platform.inbox_messages`) over RabbitMQ (`platform.events`, `platform.events.retry`, `platform.events.dead`).
+
+- **Delivery guarantees**: events are written to `platform.outbox_messages` in the same PostgreSQL transaction as the state change and published with publisher confirms (`mandatory: true`), providing at-least-once delivery. `InboxConsumer` consumes with `BasicQos` prefetch `1` and inserts the message ID into `platform.inbox_messages` in the same transaction as the handler, making consumer effects idempotent under redelivery. W3C `traceparent` and `tracestate` context is stored on the outbox row, propagated in message headers, and traced through `AriadnevFeed.Platform.Messaging` (`send platform.events` and `process platform.events`).
+- **Outbox retry and parking**: a failed publish (exception, broker nack, mandatory return, or channel close) increments `attempts`, records the exception type and message (truncated to 500 characters, never the payload) in `last_error`, and schedules `next_attempt_at` with exponential backoff `min(2^attempts seconds, 5 minutes)`. After `10` failed attempts, `parked_at` is set so later rows keep publishing.
+- **Inbox retry and dead-lettering**: poison messages (unrecognised envelope, unknown event name, or `JsonException`/`InvalidDataException` during deserialization) are nacked (`requeue: false`) straight to `platform.events.dead` on the first delivery. Other exceptions are republished with publisher confirms to `platform.events.retry` (`x-message-ttl` of `30000` ms, dead-lettering back to `platform.events`) with `x-delivery-attempt` incremented from `1` and broker `x-death` / `x-first-death-*` headers removed before acking the original. When `x-delivery-attempt` reaches `5` (five deliveries), the consumer nacks with `requeue: false` into `platform.events.dead`.
+- **Replay parked outbox rows**: inspect `last_error`, resolve the root cause, back up the database, and clear `parked_at` and `attempts` so the publisher picks the row up again:
+
+```sql
+UPDATE platform.outbox_messages
+SET parked_at = NULL,
+    attempts = 0,
+    next_attempt_at = NULL,
+    last_error = NULL
+WHERE id = '<outbox-message-id>'
+  AND published_at IS NULL
+  AND parked_at IS NOT NULL;
+```
+
+- **Replay dead-lettered messages**: inspect the message in `platform.events.dead`, fix the underlying fault, and shovel messages from `platform.events.dead` back to `platform.events` using the RabbitMQ management UI. Inbox idempotency absorbs any duplicate delivery.
+- **Metrics** (meter `AriadnevFeed.Platform.Messaging`):
+  - `ariadnevfeed.outbox.oldest_unpublished_age` (observable gauge, seconds): age of the oldest unpublished, unparked outbox row.
+  - `ariadnevfeed.outbox.parked` (observable gauge, count): number of parked outbox rows.
+  - `ariadnevfeed.outbox.publish_failures` (counter): failed outbox publish attempts.
+  - `ariadnevfeed.inbox.retries` (counter): deliveries republished to `platform.events.retry`.
+  - `ariadnevfeed.inbox.dead_lettered` (counter): deliveries routed to `platform.events.dead`.
+
 ## Dependency licences
 
 NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.props) and each project's lock file. The scripts inspect restored dependencies against the shared policy. Fractions embeds the BSD-2-Clause text. The licence check verifies the archive's licence file by SHA-256.

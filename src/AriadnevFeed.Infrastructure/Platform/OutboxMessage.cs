@@ -1,5 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-
 namespace AriadnevFeed.Infrastructure.Platform;
 
 internal sealed class OutboxMessage
@@ -9,4 +7,10 @@ internal sealed class OutboxMessage
     public required string Payload { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? PublishedAt { get; set; }
+    public int Attempts { get; set; }
+    public string? LastError { get; set; }
+    public DateTimeOffset? NextAttemptAt { get; set; }
+    public DateTimeOffset? ParkedAt { get; set; }
+    public string? TraceParent { get; init; }
+    public string? TraceState { get; init; }
 }

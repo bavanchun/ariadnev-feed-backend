@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 0e375314da0176d577d37e41f82d2d842efe37c172eb99edcfb5ddddf618d3ae
+source_sha256: 7216d76bf6892e4f3a66f4dcfbd7ca8c93cd66b275822e297cbc918961c747b7
 ---
 
 # Backend AriadnevFeed
@@ -57,6 +57,34 @@ bash tools/check-licences.sh
 ```
 
 Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`.
+
+## Nhắn tin
+
+Các sự kiện tích hợp dùng outbox giao dịch (`platform.outbox_messages`) và inbox lũy đẳng (`platform.inbox_messages`) qua RabbitMQ (`platform.events`, `platform.events.retry`, `platform.events.dead`).
+
+- **Đảm bảo gửi nhận**: sự kiện được ghi vào `platform.outbox_messages` trong cùng giao dịch PostgreSQL với thay đổi trạng thái và được phát với xác nhận publisher (`mandatory: true`), đảm bảo gửi ít nhất một lần. `InboxConsumer` nhận với `BasicQos` prefetch `1` và ghi mã thông điệp vào `platform.inbox_messages` trong cùng giao dịch với bộ xử lý, giúp hiệu ứng xử lý lũy đẳng khi gửi lại. Ngữ cảnh W3C `traceparent` và `tracestate` được lưu trên bản ghi outbox, truyền qua header thông điệp và theo vết qua `AriadnevFeed.Platform.Messaging` (`send platform.events` và `process platform.events`).
+- **Thử lại và tạm dừng outbox**: mỗi lần phát thất bại (ngoại lệ, broker nack, mandatory return hoặc đóng kênh) sẽ tăng `attempts`, ghi loại ngoại lệ và thông báo (cắt tối đa 500 ký tự, không bao giờ ghi payload) vào `last_error`, và đặt `next_attempt_at` theo độ trễ lũy thừa `min(2^attempts giây, 5 phút)`. Sau `10` lần thất bại, `parked_at` được gán để các bản ghi sau tiếp tục được phát.
+- **Thử lại và dead-letter inbox**: thông điệp lỗi định dạng (phong bì không hợp lệ, tên sự kiện chưa biết, hoặc `JsonException`/`InvalidDataException` khi giải tuần tự) bị nack (`requeue: false`) thẳng sang `platform.events.dead` ngay lần giao đầu tiên. Các ngoại lệ khác được phát lại có xác nhận sang `platform.events.retry` (`x-message-ttl` là `30000` ms, dead-letter quay lại `platform.events`) với `x-delivery-attempt` tăng từ `1` và bỏ các header `x-death` / `x-first-death-*` của broker trước khi ack bản gốc. Khi `x-delivery-attempt` đạt `5` (năm lần giao), consumer nack với `requeue: false` sang `platform.events.dead`.
+- **Phát lại bản ghi outbox bị tạm dừng**: xem `last_error`, khắc phục nguyên nhân gốc, sao lưu cơ sở dữ liệu rồi xóa `parked_at` và `attempts` để publisher xử lý lại:
+
+```sql
+UPDATE platform.outbox_messages
+SET parked_at = NULL,
+    attempts = 0,
+    next_attempt_at = NULL,
+    last_error = NULL
+WHERE id = '<outbox-message-id>'
+  AND published_at IS NULL
+  AND parked_at IS NOT NULL;
+```
+
+- **Phát lại thông điệp trong dead-letter queue**: kiểm tra thông điệp trong `platform.events.dead`, sửa lỗi nền tảng rồi dùng RabbitMQ management UI tạo shovel đẩy thông điệp từ `platform.events.dead` trở lại `platform.events`. Tính lũy đẳng của inbox sẽ bỏ qua mọi bản trùng lặp.
+- **Chỉ số đo lường** (meter `AriadnevFeed.Platform.Messaging`):
+  - `ariadnevfeed.outbox.oldest_unpublished_age` (observable gauge, giây): tuổi của bản ghi outbox cũ nhất chưa phát và chưa tạm dừng.
+  - `ariadnevfeed.outbox.parked` (observable gauge, số lượng): số bản ghi outbox đang tạm dừng.
+  - `ariadnevfeed.outbox.publish_failures` (counter): số lần phát outbox thất bại.
+  - `ariadnevfeed.inbox.retries` (counter): số lần giao được phát lại sang `platform.events.retry`.
+  - `ariadnevfeed.inbox.dead_lettered` (counter): số lần giao được chuyển sang `platform.events.dead`.
 
 ## Giấy phép phụ thuộc
 
