@@ -1,0 +1,11 @@
+title = "AriadnevFeed secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated bundle metadata holds hashes, never secrets"
+paths = [
+  '''(^|/)\.policy/CHECKSUMS$''',
+  '''(^|/)\.policy/SOURCE$''',
+]

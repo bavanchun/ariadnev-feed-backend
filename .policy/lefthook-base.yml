@@ -1,0 +1,25 @@
+# Shared git hooks. A repo's lefthook.yml extends this file:
+#   extends:
+#     - .policy/lefthook-base.yml
+# Paths are relative to the repo root, where the hooks run.
+source_dir: .policy/hooks
+
+commit-msg:
+  commands:
+    commit-message:
+      run: bash .policy/hooks/check-commit-msg.sh --allow-git-merge {1}
+
+pre-commit:
+  commands:
+    secrets:
+      run: gitleaks git --staged --config .policy/gitleaks.toml --redact --no-banner
+
+# Pre-push checks are scripts, not commands: lefthook skips a pre-push command when the pushed
+# commits change no files, and the branch name and protected branch rules must run on every push.
+pre-push:
+  scripts:
+    "branch-name.sh":
+      runner: bash
+    "protected-branches.sh":
+      runner: bash
+      use_stdin: true

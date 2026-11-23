@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAspireHost>true</IsAspireHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AriadnevFeed.Api/AriadnevFeed.Api.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false" />
+    <ProjectReference Include="../AriadnevFeed.Ingestion/AriadnevFeed.Ingestion.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false" />
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+    <PackageReference Include="Aspire.Hosting.PostgreSQL" />
+    <PackageReference Include="Aspire.Hosting.RabbitMQ" />
+    <PackageReference Include="Aspire.Hosting.Valkey" />
+  </ItemGroup>
+</Project>

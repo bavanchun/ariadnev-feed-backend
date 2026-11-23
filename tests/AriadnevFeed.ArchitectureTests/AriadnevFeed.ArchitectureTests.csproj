@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Support/RepositoryRoot.cs" Link="RepositoryRoot.cs" />
+    <ProjectReference Include="../../src/AriadnevFeed.Api/AriadnevFeed.Api.csproj" />
+    <ProjectReference Include="../../src/AriadnevFeed.Ingestion/AriadnevFeed.Ingestion.csproj" />
+    <PackageReference Include="TngTech.ArchUnitNET.xUnitV3" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package ariadnevfeed.ingestion.v1;
+option csharp_namespace = "AriadnevFeed.Contracts.Ingestion.V1";
+
+service IngestionStatus {
+    rpc GetStatus (GetStatusRequest) returns (GetStatusResponse);
+}
+
+message GetStatusRequest {}
+
+message GetStatusResponse {
+    string status = 1;
+}
