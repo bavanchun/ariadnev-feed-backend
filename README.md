@@ -48,13 +48,14 @@ Aspire supplies the PostgreSQL, Valkey and RabbitMQ connection strings. The AppH
 ```bash
 dotnet build AriadnevFeed.slnx -warnaserror
 dotnet format --verify-no-changes
+DOTNET_EF=.local/ef/dotnet-ef bash tools/check-migrations.sh
 dotnet test --solution AriadnevFeed.slnx
 git diff --exit-code -- api/openapi/v1.json
 bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`.
+Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`. Install `dotnet-ef` `10.0.15` once into `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) so `tools/check-migrations.sh` verifies every module `DbContext`. When adding a migration for a module, pass its context explicitly: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
 
 ## Messaging
 

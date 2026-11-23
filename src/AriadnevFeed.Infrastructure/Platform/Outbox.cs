@@ -1,16 +1,17 @@
 using System.Text.Json;
 using AriadnevFeed.Application.Platform;
 using AriadnevFeed.Domain.Platform;
+using AriadnevFeed.Infrastructure.Persistence;
 
 namespace AriadnevFeed.Infrastructure.Platform;
 
-internal sealed class Outbox(PlatformDbContext database, TimeProvider clock) : IOutbox
+internal sealed class Outbox(PlatformDbContext database, UnitOfWork unitOfWork, TimeProvider clock) : IOutbox
 {
     public void Enqueue<TEvent>(TEvent integrationEvent) where TEvent : IIntegrationEvent
     {
-        if (database.Database.CurrentTransaction is null)
+        if (!unitOfWork.HasActiveTransaction)
         {
-            throw new InvalidOperationException("An integration event must be enqueued inside a database transaction.");
+            throw new InvalidOperationException("An integration event must be enqueued inside an active unit of work.");
         }
 
         var createdAt = clock.GetUtcNow();

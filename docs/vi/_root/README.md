@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: f81f05980f53f625243da93e7d97a670e3fcd4930096a251520cf3538cbbb399
+source_sha256: 7ad2750c416f2748cee6bbb5315f6514a256c1f5b609434abd52faecc525771b
 ---
 
 # Backend AriadnevFeed
@@ -53,13 +53,14 @@ Aspire cấp chuỗi kết nối PostgreSQL, Valkey và RabbitMQ. AppHost tạo 
 ```bash
 dotnet build AriadnevFeed.slnx -warnaserror
 dotnet format --verify-no-changes
+DOTNET_EF=.local/ef/dotnet-ef bash tools/check-migrations.sh
 dotnet test --solution AriadnevFeed.slnx
 git diff --exit-code -- api/openapi/v1.json
 bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`.
+Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`. Cài `dotnet-ef` `10.0.15` một lần vào `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) để `tools/check-migrations.sh` kiểm tra mọi `DbContext` của các module. Khi thêm migration cho một module, truyền rõ context tương ứng: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
 
 ## Nhắn tin
 

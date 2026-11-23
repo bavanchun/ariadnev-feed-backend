@@ -1,7 +1,7 @@
 using AriadnevFeed.Application;
 using AriadnevFeed.Application.Platform;
 using AriadnevFeed.Domain.Platform;
-using Microsoft.EntityFrameworkCore;
+using AriadnevFeed.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -24,8 +24,10 @@ public static class PlatformServices
             var configuration = provider.GetRequiredService<IConfiguration>();
             return NpgsqlDataSource.Create(ConnectionString(configuration, "platform"));
         });
-        services.AddDbContext<PlatformDbContext>((provider, options) =>
-            ConfigureDatabase(options, provider.GetRequiredService<NpgsqlDataSource>()));
+        services.AddScoped<ModuleConnection>();
+        services.AddScoped<UnitOfWork>();
+        services.AddScoped<DatabaseMigrator>();
+        services.AddModuleDbContext<PlatformDbContext>();
         services.AddSingleton<IConnectionMultiplexer>(provider =>
             ConnectionMultiplexer.Connect(ConnectionString(provider.GetRequiredService<IConfiguration>(), "valkey")));
         services.AddSingleton(provider => new ConnectionFactory
@@ -60,9 +62,6 @@ public static class PlatformServices
         services.AddSingleton<IEventDelivery, EventDelivery<TEvent>>();
         return services;
     }
-
-    internal static void ConfigureDatabase(DbContextOptionsBuilder options, NpgsqlDataSource dataSource) =>
-        options.UseNpgsql(dataSource, config => config.MigrationsHistoryTable("__ef_migrations", PlatformDbContext.Schema));
 
     private static string ConnectionString(IConfiguration configuration, string name) =>
         configuration.GetConnectionString(name) ?? throw new InvalidOperationException($"Missing connection configuration for {name}.");

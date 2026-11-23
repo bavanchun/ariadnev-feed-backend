@@ -1,10 +1,12 @@
+using AriadnevFeed.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace AriadnevFeed.Infrastructure.Platform;
 
-public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : DbContext(options)
+public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> options)
+    : DbContext(options), IModuleDbContext
 {
-    public const string Schema = "platform";
+    public static string Schema => "platform";
 
     internal DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     internal DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
