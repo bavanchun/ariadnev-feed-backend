@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Sample Atom Feed</title>
+  <id>urn:uuid:sample-atom-feed</id>
+  <updated>2026-11-23T10:00:00Z</updated>
+  <entry xml:lang="en-US">
+    <id>urn:sample:atom:1</id>
+    <title type="html">&lt;em&gt;Atom&lt;/em&gt; Entry One</title>
+    <link rel="alternate" href="https://atom.example.com/entries/1" />
+    <updated>2026-11-23T09:30:00Z</updated>
+    <summary type="html">&lt;div&gt;First paragraph.&lt;/div&gt;&lt;div&gt;Second paragraph.&lt;/div&gt;</summary>
+  </entry>
+  <entry xml:lang="ja">
+    <id>urn:sample:atom:2</id>
+    <title>Unsupported Language Falls Back</title>
+    <link rel="alternate" href="https://atom.example.com/entries/2" />
+    <updated>2026-11-23T09:45:00Z</updated>
+    <content type="text">Plain text Atom content.</content>
+  </entry>
+</feed>

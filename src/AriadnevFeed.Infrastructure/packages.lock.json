@@ -2,6 +2,12 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
+      "AngleSharp": {
+        "type": "Direct",
+        "requested": "[1.10.5, )",
+        "resolved": "1.10.5",
+        "contentHash": "+XcQgYnOCjizDLpBImAscxgyje0ypUdWXvP+TDEVowygb50J6frELXN3YD2SjOR/BuJInWUr6tFUwl9WN1l31w=="
+      },
       "Meziantou.Analyzer": {
         "type": "Direct",
         "requested": "[3.0.342, )",
@@ -73,6 +79,12 @@
           "RESPite": "3.4.35",
           "System.IO.Hashing": "10.0.13"
         }
+      },
+      "System.ServiceModel.Syndication": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "c/oWeAKTzetzeckEvakpkfwj7IRx7LAK4/TwldczjP9iEJUafLYpkdc+0nlMKS9lFSkOn9ZV+MFXrvdvLwxWyA=="
       },
       "Humanizer.Core": {
         "type": "Transitive",

@@ -1,3 +1,4 @@
+using AriadnevFeed.Infrastructure.Ingestion;
 using AriadnevFeed.Infrastructure.Platform;
 using AriadnevFeed.ServiceDefaults;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -16,6 +17,8 @@ public static class IngestionHost
         builder.AddServiceDefaults();
         builder.Services.AddPlatform();
         builder.Services.AddPlatformMessaging();
+        builder.Services.AddIngestionModule(builder.Configuration);
+        builder.Services.AddHostedService<SourcePollingService>();
         builder.Services.AddGrpc();
         builder.Services.AddGrpcHealthChecks();
 

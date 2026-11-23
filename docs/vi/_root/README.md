@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 7ad2750c416f2748cee6bbb5315f6514a256c1f5b609434abd52faecc525771b
+source_sha256: 371fb1d296e1cfebd001b943a917469368e8565679b2fe19c37b9b59a3904dce
 ---
 
 # Backend AriadnevFeed
@@ -89,6 +89,19 @@ WHERE id = '<outbox-message-id>'
   - `ariadnevfeed.outbox.publish_failures` (counter): số lần phát outbox thất bại.
   - `ariadnevfeed.inbox.retries` (counter): số lần giao được phát lại sang `platform.events.retry`.
   - `ariadnevfeed.inbox.dead_lettered` (counter): số lần giao được chuyển sang `platform.events.dead`.
+
+## Nguồn tin
+
+Dịch vụ thu thập định kỳ lấy dữ liệu từ các nguồn RSS 2.0 và Atom 1.0 đã được phê duyệt trong `Ingestion:Sources` của tệp `src/AriadnevFeed.Ingestion/appsettings.json`, đồng thời ghi các mục mới phát hiện vào `ingestion.seen_entries` và `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) trong cùng một giao dịch.
+
+- **Yêu cầu ghi nhận phê duyệt**: mỗi mục trong `Ingestion:Sources` phải khai báo `key` (chuỗi kebab-case chữ thường duy nhất), `name`, `feedUrl`, `siteUrl`, `language` (`vi` hoặc `en`), `pollIntervalMinutes` (15 đến 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (mã SPDX, hoặc `terms` khi quyền sử dụng dựa trên điều khoản bằng văn bản của trang), và `termsUrl`. Các trường tùy chọn: `enabled` (mặc định `true`), `excerptPermitted` (mặc định `true`), và `excerptMaxLength` (mặc định `500`). Kiểm tra cấu hình khi khởi động sẽ từ chối mọi nguồn thiếu `approvedOn`, `licence`, hoặc `termsUrl`.
+- **Dừng một nguồn**: đặt `enabled` thành `false` hoặc xóa nguồn khỏi cấu hình để ngừng lấy dữ liệu mà không xóa lịch sử nguồn hay các mục đã ghi nhận.
+- **Lấy dữ liệu lịch sự và giới hạn**: các yêu cầu gửi `User-Agent: AriadnevFeed/<version> (+https://feed.ariadnev.com)` cùng `If-None-Match` và `If-Modified-Since` từ bộ xác thực đã lưu, áp dụng giới hạn kết nối 5 giây và tổng thời gian 20 giây, theo tối đa 3 chuyển hướng `http`/`https`, và giới hạn kích thước phản hồi 2 MiB tính trên dữ liệu đã giải nén. Với nguồn đăng nhiều bài ở lần lấy đầu tiên, mỗi mục hợp lệ tạo một sự kiện nhỏ trong khi các mục không hợp lệ bị bỏ qua và đếm lại; bộ phát outbox xử lý theo nhịp riêng. Khi lỗi, lịch thử lại áp dụng độ trễ lũy thừa `min(interval * 2^failures, 6 giờ)`.
+- **Bộ bảo vệ địa chỉ**: callback kết nối HTTP phân giải tên miền đích và từ chối mọi địa chỉ loopback, nội bộ (private), link-local, unique-local và dải dành riêng IPv4/IPv6 ở cả yêu cầu ban đầu lẫn mọi bước chuyển hướng. `Ingestion:AllowPrivateAddresses` mặc định là `false` và làm khởi động thất bại nếu bật `true` ngoài môi trường `Development`.
+- **Chỉ số đo lường** (meter `AriadnevFeed.Ingestion`) và **theo vết** (activity source `AriadnevFeed.Ingestion`, span `poll feed source`):
+  - `ariadnevfeed.ingestion.fetches` (counter, thẻ `outcome`: `updated`, `not_modified`, `failed`).
+  - `ariadnevfeed.ingestion.entries_discovered` (counter): số mục mới hoặc đã thay đổi được đưa vào outbox.
+  - `ariadnevfeed.ingestion.entries_skipped` (counter): số mục không hợp lệ bị bỏ qua khi phân tích.
 
 ## Giấy phép phụ thuộc
 

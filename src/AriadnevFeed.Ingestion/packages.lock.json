@@ -141,12 +141,14 @@
       "ariadnevfeed.infrastructure": {
         "type": "Project",
         "dependencies": {
+          "AngleSharp": "[1.10.5, )",
           "AriadnevFeed.Application": "[1.0.0, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Npgsql": "[10.0.4, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "RabbitMQ.Client": "[7.2.2, )",
-          "StackExchange.Redis": "[3.4.35, )"
+          "StackExchange.Redis": "[3.4.35, )",
+          "System.ServiceModel.Syndication": "[10.0.15, )"
         }
       },
       "ariadnevfeed.servicedefaults": {
@@ -160,6 +162,12 @@
           "OpenTelemetry.Instrumentation.Http": "[1.21.0, )",
           "OpenTelemetry.Instrumentation.Runtime": "[1.21.0, )"
         }
+      },
+      "AngleSharp": {
+        "type": "CentralTransitive",
+        "requested": "[1.10.5, )",
+        "resolved": "1.10.5",
+        "contentHash": "+XcQgYnOCjizDLpBImAscxgyje0ypUdWXvP+TDEVowygb50J6frELXN3YD2SjOR/BuJInWUr6tFUwl9WN1l31w=="
       },
       "Google.Protobuf": {
         "type": "CentralTransitive",
@@ -313,6 +321,12 @@
           "RESPite": "3.4.35",
           "System.IO.Hashing": "10.0.13"
         }
+      },
+      "System.ServiceModel.Syndication": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "c/oWeAKTzetzeckEvakpkfwj7IRx7LAK4/TwldczjP9iEJUafLYpkdc+0nlMKS9lFSkOn9ZV+MFXrvdvLwxWyA=="
       }
     }
   }
