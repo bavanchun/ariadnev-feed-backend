@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Sample Engineering Feed</title>
+    <link>https://sample.example.com/</link>
+    <description>Synthetic fixture feed for ingestion tests.</description>
+    <item>
+      <guid isPermaLink="false">sample-rss-1</guid>
+      <title>First Sample Article</title>
+      <link>https://sample.example.com/posts/first</link>
+      <pubDate>Mon, 23 Nov 2026 08:00:00 GMT</pubDate>
+      <description><![CDATA[<p>Hello <strong>engineers</strong>.</p><script>alert('x')</script><p>Plain text summary.</p>]]></description>
+    </item>
+    <item>
+      <guid isPermaLink="false">sample-rss-2</guid>
+      <title>Bai viet tieng Viet</title>
+      <link>https://sample.example.com/posts/second</link>
+      <pubDate>Mon, 23 Nov 2026 09:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description><![CDATA[<p>Tom tat ngan gon cho bai viet thu hai.</p>]]></description>
+    </item>
+    <item>
+      <guid isPermaLink="false">invalid-missing-link</guid>
+      <title>Entry Without Link Should Be Skipped</title>
+      <description>Skipped because no usable link exists.</description>
+    </item>
+  </channel>
+</rss>

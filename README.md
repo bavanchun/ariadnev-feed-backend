@@ -85,6 +85,19 @@ WHERE id = '<outbox-message-id>'
   - `ariadnevfeed.inbox.retries` (counter): deliveries republished to `platform.events.retry`.
   - `ariadnevfeed.inbox.dead_lettered` (counter): deliveries routed to `platform.events.dead`.
 
+## Feed sources
+
+The ingestion host polls approved RSS 2.0 and Atom 1.0 feeds configured under `Ingestion:Sources` in `src/AriadnevFeed.Ingestion/appsettings.json` and writes discovered items to `ingestion.seen_entries` and `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) in a single transaction.
+
+- **Recorded approval required**: every entry in `Ingestion:Sources` must declare `key` (unique lowercase kebab-case), `name`, `feedUrl`, `siteUrl`, `language` (`vi` or `en`), `pollIntervalMinutes` (15 to 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (an SPDX identifier, or `terms` when permission comes from written site terms), and `termsUrl`. Optional fields: `enabled` (default `true`), `excerptPermitted` (default `true`), and `excerptMaxLength` (default `500`). Start-up validation rejects any source missing `approvedOn`, `licence`, or `termsUrl`.
+- **Stopping a source**: set `enabled` to `false` or remove the source from configuration to stop polling without deleting stored source or seen-entry history.
+- **Polite polling and limits**: requests send `User-Agent: AriadnevFeed/<version> (+https://feed.ariadnev.com)` along with `If-None-Match` and `If-Modified-Since` from stored validators, use a 5-second connect timeout and 20-second total timeout, follow at most 3 `http`/`https` redirects, and enforce a 2 MiB response limit on decompressed bytes. Feeds that publish many items on the first poll enqueue one small event per valid entry while invalid entries are skipped and counted; the outbox publisher drains at its own pace. Failures apply exponential backoff `min(interval * 2^failures, 6 hours)`.
+- **Address guard**: the HTTP connect callback resolves the target host and refuses loopback, private, link-local, unique-local, and reserved IPv4/IPv6 addresses on the initial request and every redirect hop. `Ingestion:AllowPrivateAddresses` defaults to `false` and fails start-up if set to `true` outside `Development`.
+- **Metrics** (meter `AriadnevFeed.Ingestion`) and **traces** (activity source `AriadnevFeed.Ingestion`, span `poll feed source`):
+  - `ariadnevfeed.ingestion.fetches` (counter, tag `outcome`: `updated`, `not_modified`, `failed`).
+  - `ariadnevfeed.ingestion.entries_discovered` (counter): new or changed entries enqueued.
+  - `ariadnevfeed.ingestion.entries_skipped` (counter): invalid entries skipped during parsing.
+
 ## Dependency licences
 
 NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.props) and each project's lock file. The scripts inspect restored dependencies against the shared policy. Fractions embeds the BSD-2-Clause text. The licence check verifies the archive's licence file by SHA-256.

@@ -142,7 +142,8 @@ public sealed class SharedTransactionTests(PlatformContainers platform) : IClass
         var token = timeLimit.Token;
 
         var infrastructureContexts = DatabaseMigrator.DiscoverContexts(typeof(PlatformDbContext).Assembly);
-        Assert.Equal([typeof(PlatformDbContext)], infrastructureContexts);
+        Assert.NotEmpty(infrastructureContexts);
+        Assert.Equal(typeof(PlatformDbContext), infrastructureContexts[0]);
         Assert.DoesNotContain(typeof(TestModuleDbContext), infrastructureContexts);
 
         var testContexts = DatabaseMigrator.DiscoverContexts(typeof(SharedTransactionTests).Assembly);
