@@ -1,3 +1,4 @@
+using AriadnevFeed.Infrastructure.Feed;
 using AriadnevFeed.Infrastructure.Ingestion;
 using AriadnevFeed.Infrastructure.Platform;
 using AriadnevFeed.ServiceDefaults;
@@ -18,6 +19,8 @@ public static class IngestionHost
         builder.Services.AddPlatform();
         builder.Services.AddPlatformMessaging();
         builder.Services.AddIngestionModule(builder.Configuration);
+        builder.Services.AddFeedModule();
+        builder.Services.AddFeedConsumer();
         builder.Services.AddHostedService<SourcePollingService>();
         builder.Services.AddGrpc();
         builder.Services.AddGrpcHealthChecks();

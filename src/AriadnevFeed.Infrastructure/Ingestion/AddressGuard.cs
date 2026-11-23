@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace AriadnevFeed.Infrastructure.Ingestion;
 
 public static class AddressGuard
 {
+    public static readonly TimeSpan ConnectionAttemptDelay = TimeSpan.FromMilliseconds(250);
+
     public static bool IsPublicAddress(IPAddress address)
     {
         ArgumentNullException.ThrowIfNull(address);
@@ -22,13 +25,73 @@ public static class AddressGuard
         };
     }
 
+    public static IReadOnlyList<IPAddress> OrderForHappyEyeballs(IReadOnlyList<IPAddress> addresses)
+    {
+        ArgumentNullException.ThrowIfNull(addresses);
+        if (addresses.Count <= 1)
+        {
+            return addresses;
+        }
+
+        var firstFamily = addresses[0].AddressFamily;
+        var primary = new List<IPAddress>(addresses.Count);
+        var alternate = new List<IPAddress>(addresses.Count);
+        foreach (var address in addresses)
+        {
+            if (address.AddressFamily == firstFamily)
+            {
+                primary.Add(address);
+            }
+            else
+            {
+                alternate.Add(address);
+            }
+        }
+
+        var ordered = new List<IPAddress>(addresses.Count);
+        var maxCount = Math.Max(primary.Count, alternate.Count);
+        for (var i = 0; i < maxCount; i++)
+        {
+            if (i < primary.Count)
+            {
+                ordered.Add(primary[i]);
+            }
+
+            if (i < alternate.Count)
+            {
+                ordered.Add(alternate[i]);
+            }
+        }
+
+        return ordered;
+    }
+
     public static async ValueTask<Stream> ConnectAsync(
         SocketsHttpConnectionContext context,
         bool allowPrivateAddresses,
         CancellationToken cancellationToken)
     {
         var addresses = await ResolveAddressesAsync(context, cancellationToken).ConfigureAwait(false);
-        if (addresses.Length == 0)
+        return await ConnectToAddressesAsync(
+            addresses,
+            context.DnsEndPoint.Port,
+            allowPrivateAddresses,
+            ConnectionAttemptDelay,
+            DialTcpAsync,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public static ValueTask<Stream> ConnectToAddressesAsync(
+        IReadOnlyList<IPAddress> addresses,
+        int port,
+        bool allowPrivateAddresses,
+        TimeSpan attemptDelay,
+        Func<IPAddress, int, CancellationToken, ValueTask<Stream>> connector,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(addresses);
+        ArgumentNullException.ThrowIfNull(connector);
+        if (addresses.Count == 0)
         {
             throw new BlockedFeedAddressException("Feed host resolved to no network addresses.");
         }
@@ -38,8 +101,8 @@ public static class AddressGuard
             EnsureAllPublic(addresses);
         }
 
-        return await ConnectFirstReachableAsync(addresses, context.DnsEndPoint.Port, cancellationToken)
-            .ConfigureAwait(false);
+        var ordered = OrderForHappyEyeballs(addresses);
+        return ConnectFirstReachableAsync(ordered, port, attemptDelay, connector, cancellationToken);
     }
 
     private static async Task<IPAddress[]> ResolveAddressesAsync(
@@ -56,7 +119,7 @@ public static class AddressGuard
             .ConfigureAwait(false);
     }
 
-    private static void EnsureAllPublic(IPAddress[] addresses)
+    private static void EnsureAllPublic(IReadOnlyList<IPAddress> addresses)
     {
         foreach (var candidate in addresses)
         {
@@ -68,40 +131,164 @@ public static class AddressGuard
     }
 
     private static async ValueTask<Stream> ConnectFirstReachableAsync(
-        IPAddress[] addresses,
+        IReadOnlyList<IPAddress> ordered,
+        int port,
+        TimeSpan attemptDelay,
+        Func<IPAddress, int, CancellationToken, ValueTask<Stream>> connector,
+        CancellationToken cancellationToken)
+    {
+        if (ordered.Count == 1)
+        {
+            return await connector(ordered[0], port, cancellationToken).ConfigureAwait(false);
+        }
+
+        using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var inFlight = new List<Task<AttemptResult>>(ordered.Count);
+        Stream? winner = null;
+        Exception? lastFailure = null;
+
+        try
+        {
+            var nextIndex = 0;
+            inFlight.Add(RunAttemptAsync(ordered[nextIndex++], port, connector, raceCts.Token));
+
+            while (inFlight.Count > 0)
+            {
+                var completedIndex = await WaitNextCompletionOrStaggerAsync(
+                    inFlight, nextIndex < ordered.Count, attemptDelay, raceCts.Token).ConfigureAwait(false);
+                if (completedIndex < 0)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    inFlight.Add(RunAttemptAsync(ordered[nextIndex++], port, connector, raceCts.Token));
+                    continue;
+                }
+
+                var completed = inFlight[completedIndex];
+                inFlight.RemoveAt(completedIndex);
+                var outcome = await completed.ConfigureAwait(false);
+                if (outcome.Stream is not null)
+                {
+                    winner = outcome.Stream;
+                    await raceCts.CancelAsync().ConfigureAwait(false);
+                    break;
+                }
+
+                lastFailure = outcome.Error;
+                if (inFlight.Count == 0 && nextIndex < ordered.Count && !cancellationToken.IsCancellationRequested)
+                {
+                    inFlight.Add(RunAttemptAsync(ordered[nextIndex++], port, connector, raceCts.Token));
+                }
+            }
+        }
+        finally
+        {
+            await DrainAndDisposeLosersAsync(raceCts, inFlight).ConfigureAwait(false);
+        }
+
+        if (winner is not null)
+        {
+            return winner;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        throw lastFailure ?? new SocketException((int)SocketError.HostUnreachable);
+    }
+
+    private static async Task<int> WaitNextCompletionOrStaggerAsync(
+        List<Task<AttemptResult>> inFlight,
+        bool hasMoreAddresses,
+        TimeSpan attemptDelay,
+        CancellationToken raceToken)
+    {
+        if (!hasMoreAddresses)
+        {
+            var done = await Task.WhenAny(inFlight).ConfigureAwait(false);
+            return inFlight.IndexOf(done);
+        }
+
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(raceToken);
+        var delayTask = Task.Delay(attemptDelay, delayCts.Token);
+        var waiters = new Task[inFlight.Count + 1];
+        for (var i = 0; i < inFlight.Count; i++)
+        {
+            waiters[i] = inFlight[i];
+        }
+
+        waiters[inFlight.Count] = delayTask;
+        var finished = await Task.WhenAny(waiters).ConfigureAwait(false);
+        await delayCts.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await delayTask.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stagger delay canceled because a connection attempt finished first.
+        }
+
+        return ReferenceEquals(finished, delayTask) ? -1 : Array.IndexOf(waiters, finished);
+    }
+
+    private static async Task DrainAndDisposeLosersAsync(
+        CancellationTokenSource raceCts,
+        List<Task<AttemptResult>> inFlight)
+    {
+        await raceCts.CancelAsync().ConfigureAwait(false);
+        if (inFlight.Count == 0)
+        {
+            return;
+        }
+
+        var remaining = await Task.WhenAll(inFlight).ConfigureAwait(false);
+        foreach (var result in remaining)
+        {
+            if (result.Stream is not null)
+            {
+                await result.Stream.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task<AttemptResult> RunAttemptAsync(
+        IPAddress address,
+        int port,
+        Func<IPAddress, int, CancellationToken, ValueTask<Stream>> connector,
+        CancellationToken raceToken)
+    {
+        try
+        {
+            var stream = await connector(address, port, raceToken).ConfigureAwait(false);
+            return new AttemptResult(stream, Error: null);
+        }
+        catch (Exception exception)
+        {
+            return new AttemptResult(Stream: null, Error: exception);
+        }
+    }
+
+    private static async ValueTask<Stream> DialTcpAsync(
+        IPAddress address,
         int port,
         CancellationToken cancellationToken)
     {
-        Exception? lastFailure = null;
-        foreach (var address in addresses)
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
         {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
-            {
-                NoDelay = true,
-            };
-            try
-            {
-                await socket.ConnectAsync(new IPEndPoint(address, port), cancellationToken).ConfigureAwait(false);
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-            catch (Exception exception) when (exception is SocketException or OperationCanceledException)
-            {
-                socket.Dispose();
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-
-                lastFailure = exception;
-            }
-            catch
-            {
-                socket.Dispose();
-                throw;
-            }
+            NoDelay = true,
+        };
+        try
+        {
+            await socket.ConnectAsync(new IPEndPoint(address, port), cancellationToken).ConfigureAwait(false);
+            return new NetworkStream(socket, ownsSocket: true);
         }
-
-        throw lastFailure ?? new SocketException((int)SocketError.HostUnreachable);
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     private static bool IsPublicIPv4(IPAddress address)
@@ -198,4 +385,7 @@ public static class AddressGuard
 
         return true;
     }
+
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct AttemptResult(Stream? Stream, Exception? Error);
 }

@@ -87,7 +87,15 @@ WHERE id = '<outbox-message-id>'
 
 ## Feed sources
 
-The ingestion host polls approved RSS 2.0 and Atom 1.0 feeds configured under `Ingestion:Sources` in `src/AriadnevFeed.Ingestion/appsettings.json` and writes discovered items to `ingestion.seen_entries` and `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) in a single transaction.
+The ingestion host polls approved RSS 2.0 and Atom 1.0 feeds configured under `Ingestion:Sources` in `src/AriadnevFeed.Ingestion/appsettings.json` and writes discovered items to `ingestion.seen_entries` and `platform.outbox_messages` (`ingestion.feed-entry-discovered.v1`) in a single transaction. The `Feed` module consumes `ingestion.feed-entry-discovered.v1` through the inbox and stores idempotent feed items in `feed.items` and `feed.sources`.
+
+### Active sources
+
+Attribution is provided by the source name and the link to the original article page. If an upstream source deletes and republishes an entry with a new GUID, it appears as a new item.
+
+| Source | Key | Feed URL | Licence | Terms | Approved on | Approved by |
+|---|---|---|---|---|---|---|
+| web.dev Blog | `web-dev-blog` | `https://web.dev/static/blog/feed.xml` | `CC-BY-4.0` | [Google Developers Site Policies](https://developers.google.com/site-policies) | 2026-11-23 | Project lead under the owner's delegated authority |
 
 - **Recorded approval required**: every entry in `Ingestion:Sources` must declare `key` (unique lowercase kebab-case), `name`, `feedUrl`, `siteUrl`, `language` (`vi` or `en`), `pollIntervalMinutes` (15 to 1440), `approvedOn` (`YYYY-MM-DD`), `licence` (an SPDX identifier, or `terms` when permission comes from written site terms), and `termsUrl`. Optional fields: `enabled` (default `true`), `excerptPermitted` (default `true`), and `excerptMaxLength` (default `500`). Start-up validation rejects any source missing `approvedOn`, `licence`, or `termsUrl`.
 - **Stopping a source**: set `enabled` to `false` or remove the source from configuration to stop polling without deleting stored source or seen-entry history.
@@ -97,6 +105,10 @@ The ingestion host polls approved RSS 2.0 and Atom 1.0 feeds configured under `I
   - `ariadnevfeed.ingestion.fetches` (counter, tag `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): new or changed entries enqueued.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): invalid entries skipped during parsing.
+- **Feed read-model metrics** (meter `AriadnevFeed.Feed`):
+  - `ariadnevfeed.feed.items_created` (counter): new feed items stored in `feed.items`.
+  - `ariadnevfeed.feed.items_revised` (counter): existing feed items updated by a newer changed revision.
+  - `ariadnevfeed.feed.revisions_ignored` (counter): older or unchanged revisions ignored.
 
 ## Sign-in
 

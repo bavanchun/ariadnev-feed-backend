@@ -190,6 +190,7 @@ public sealed class SharedTransactionTests(PlatformContainers platform) : IClass
         {
             app.Configuration.AddInMemoryCollection(platform.ConnectionSettings);
             app.WebHost.UseUrls("http://127.0.0.1:0");
+            Feed.TestHostExtensions.DisableBackgroundPolling(app.Services);
             app.Services.Configure<MessagingOptions>(options =>
             {
                 options.InboxRetryDelay = TestRetryDelay;

@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using AriadnevFeed.Contracts.Ingestion.V1;
 using AriadnevFeed.Infrastructure.Platform;
+using AriadnevFeed.Ingestion.IntegrationTests.Feed;
 using AriadnevFeed.Tests.Support;
 using Grpc.Health.V1;
 using Grpc.Net.Client;
@@ -32,7 +33,11 @@ public sealed class HealthTests(PlatformContainers platform) : IClassFixture<Pla
             ["HealthPort"] = healthPort.ToString(CultureInfo.InvariantCulture),
         };
 
-        await using var host = IngestionHost.Build([], builder => builder.Configuration.AddInMemoryCollection(settings));
+        await using var host = IngestionHost.Build([], builder =>
+        {
+            builder.Configuration.AddInMemoryCollection(settings);
+            builder.Services.DisableBackgroundPolling();
+        });
         await host.StartAsync(token);
 
         var healthBase = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{healthPort}");
@@ -94,7 +99,11 @@ public sealed class HealthTests(PlatformContainers platform) : IClassFixture<Pla
             ["HealthPort"] = healthPort.ToString(CultureInfo.InvariantCulture),
         };
 
-        await using var host = IngestionHost.Build([], builder => builder.Configuration.AddInMemoryCollection(settings));
+        await using var host = IngestionHost.Build([], builder =>
+        {
+            builder.Configuration.AddInMemoryCollection(settings);
+            builder.Services.DisableBackgroundPolling();
+        });
         await host.StartAsync(token);
 
         var healthBase = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{healthPort}");
