@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.3.0
+
+
+### Features
+
+- Trust the tunnel proxy and run the hosts in containers (#36)
+
+- Load secrets from files and roll certificates over (#37)
+
+- Rate-limit public and sign-in routes (#38)
+
+- Add the production compose stack for the HP host (#41)
+
+- Add PostgreSQL backups and restore checks (#42)
+
+- Deploy tagged releases and supervise the stack with systemd (#43)
+
+- Add the production sign-in check and the host audit timer (#44)
+
+
+### Maintenance
+
+- Update dependency dotnet-sdk to v10.0.404 (#30)
+
+- Pin the exact .NET SDK and read it from global.json (#35)
+
+- Run workflows on self-hosted runners with draft PR gating (#39)
+
+- Add pinned container images for the api and ingestion hosts (#40)
+
 ## v0.2.0
 
 
@@ -45,6 +75,8 @@
 - Sync the shared policy bundle for font licences (#20)
 
 - Sync the policy bundle for the commit subject limit (#32)
+
+- Generate the 0.2.0 changelog
 
 ## v0.1.0
 
