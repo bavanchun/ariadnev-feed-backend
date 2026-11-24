@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 65579b0aca4987c093b9083db266ef3997d7ee1feeb466ce9b063ad6ab056000
+source_sha256: 82cc9999eb7220c7022d014d7c89c0817dbe74f0db53e14efefc12e3f0e3d229
 ---
 
 # Backend AriadnevFeed
@@ -11,7 +11,7 @@ Backend chạy API REST và dịch vụ gRPC thu thập trên .NET 10. Cả hai 
 
 ## Cài đặt
 
-Dùng dải SDK .NET trong [global.json](../../../global.json), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3 và công cụ hook được ghi trong bộ luật workspace. CI dùng SDK 10.0.404.
+Dùng đúng phiên bản SDK .NET ghi trong [global.json](../../../global.json) (roll-forward bị tắt, và CI đọc cùng tệp này), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3 và công cụ hook được ghi trong bộ luật workspace.
 
 Tải và đọc script cài Aspire trước khi chạy. Từ thư mục gốc backend:
 
@@ -197,7 +197,7 @@ Phiên bản NuGet nằm trong [Directory.Packages.props](../../../Directory.Pac
 
 | Phụ thuộc chạy độc lập | Phiên bản | Giấy phép |
 |---|---|---|
-| .NET SDK | 10.0.404 trên CI | MIT |
+| .NET SDK | 10.0.404, ghim trong global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
 | dotnet-ef | 10.0.15 | MIT |
 | PostgreSQL kèm pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |
