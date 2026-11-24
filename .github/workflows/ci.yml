@@ -16,12 +16,12 @@ jobs:
   policy:
     permissions:
       contents: read
-    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@947b87381490ea620bd745d8783751f0f1d468f8
+    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@63e398001abffa55b3a3c6d0e35bab8e76272508
     with:
       repo-kind: dotnet
 
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -46,7 +46,7 @@ jobs:
           dotnet test --project tests/AriadnevFeed.ArchitectureTests --no-build --no-restore
 
   integration:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -62,7 +62,7 @@ jobs:
       - run: dotnet test --project tests/AriadnevFeed.Ingestion.IntegrationTests --no-restore
 
   contract:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -104,7 +104,7 @@ jobs:
             lint api/openapi/v1.json
 
   licences:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -122,7 +122,7 @@ jobs:
   required:
     if: always()
     needs: [policy, build, integration, contract, licences]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 5
     permissions: {}
     steps:
