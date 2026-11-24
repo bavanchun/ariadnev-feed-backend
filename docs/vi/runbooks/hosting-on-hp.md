@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-hp.md
-source_sha256: 8e86d4da9158576f3c5d7f6bced03f2e7c0de073e523fa85183e0b9b340e7f37
+source_sha256: e73f86bc2986c5764757529f15ec8b2ec452e6f9fe8d28a5a19007fa75b7392c
 ---
 
 # Vận hành backend trên máy HP
@@ -154,3 +154,49 @@ bash deploy/hp/rehearsal-teardown.sh
 docker compose -p ariadnev-feed-rehearsal stop
 docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
 ```
+
+## Sao lưu và khôi phục
+
+### Vị trí lưu trữ và trạng thái sao lưu ngoài máy chủ
+
+- **Nơi lưu các bản sao lưu**: `~/srv/ariadnev-feed/backups/` (thư mục quyền `0700`) lưu các tệp `pg_dump` định dạng custom thuộc sở hữu người dùng (quyền `0600`, tên `platform-<UTC-timestamp>-<reason>.dump`) đi kèm tệp mã kiểm tra `.dump.sha256`.
+- **Trạng thái bản sao lưu ngoài máy chủ**: các bản sao lưu hiện **chỉ nằm trên ổ đĩa mã hóa LUKS của máy HP**; chưa có bản sao lưu ngoài máy chủ (off-site).
+
+### Lịch chạy, sao lưu thủ công và chính sách lưu giữ
+
+- **Lịch chạy hằng đêm**: `ariadnev-feed-backup.timer` kích hoạt `ariadnev-feed-backup.service` mỗi đêm lúc `03:30 Asia/Saigon` (`--reason nightly`).
+- **Sao lưu thủ công**: chạy bản sao lưu đã kiểm tra theo yêu cầu (ví dụ trước khi triển khai hoặc chạy migration):
+  ```bash
+  bash deploy/hp/backup.sh --project ariadnev-feed --reason pre-deploy
+  ```
+  Các giá trị hợp lệ của `--reason` gồm `nightly`, `pre-deploy` và `pre-restore` (dùng `--project ariadnev-feed-rehearsal` cho môi trường diễn tập). Trước khi sao lưu, `backup.sh` kiểm tra dung lượng đĩa trống (tối thiểu gấp đôi kích thước bản sao lưu gần nhất cộng thêm 1 GiB trống), ghi luồng `pg_dump` vào tệp `.partial`, kiểm tra bằng `pg_restore --list`, đổi tên sang `.dump` và ghi tệp `.dump.sha256`. Nếu container `postgres` đã tồn tại nhưng đang dừng, `backup.sh` chỉ khởi động `postgres`, chờ đạt trạng thái healthy, thực hiện sao lưu rồi dừng lại như cũ (và báo lỗi rõ ràng nếu volume `<project>_pg-data` tồn tại nhưng thiếu container `postgres`).
+- **Chính sách lưu giữ**: sau mỗi lượt `nightly` thành công, `backup.sh` giữ lại **14** bản `nightly` mới nhất, cộng thêm bản mới nhất của mỗi tuần trong **8** tuần ISO gần nhất và **5** bản `pre-deploy` mới nhất, đồng thời xóa các bản cũ hơn cùng tệp `.dump.sha256` tương ứng. Có thể xem trước danh sách sẽ xóa mà không tác động tới tệp bằng `--dry-run`:
+  ```bash
+  bash deploy/hp/backup.sh --project ariadnev-feed --reason nightly --dry-run
+  ```
+
+### Khôi phục từ bản sao lưu
+
+Chạy `deploy/hp/restore.sh` kèm đường dẫn tệp sao lưu chính xác và cờ xác nhận tường minh:
+
+```bash
+bash deploy/hp/restore.sh <dump-file> --confirm-production-restore --project ariadnev-feed
+```
+
+`restore.sh` từ chối chạy nếu thiếu `--confirm-production-restore` (dùng `--project ariadnev-feed-rehearsal` khi khôi phục trên môi trường diễn tập). Khi chạy, script thực hiện lần lượt:
+
+1. Tạo trước một bản sao lưu an toàn `pre-restore` (`backup.sh --reason pre-restore`).
+2. Dừng `api` và `ingestion` (`docker compose stop`, không cần bí mật).
+3. Xóa và tạo lại cơ sở dữ liệu `platform` thuộc sở hữu `ariadnev_app` (`dropdb --force platform`, `createdb -O ariadnev_app platform`).
+4. Khôi phục sạch bằng `pg_restore --no-owner --role=ariadnev_app -d platform`.
+5. Khởi động lại `api` và `ingestion` (`docker compose start`) và kiểm tra trạng thái khỏe mạnh qua `deploy/hp/wait-healthy.sh`.
+
+### Kiểm tra khôi phục hằng tuần và theo dõi
+
+- **Lịch kiểm tra hằng tuần**: `ariadnev-feed-restore-check.timer` chạy vào Chủ nhật hằng tuần lúc `04:30 Asia/Saigon` (`ariadnev-feed-restore-check.service` thực thi `deploy/hp/verify-restore.sh --project ariadnev-feed`).
+- **Phạm vi kiểm tra**: `verify-restore.sh` xác thực mã kiểm tra `.dump.sha256` của bản sao lưu mới nhất, khôi phục vào một container `pgvector` tạm thời chạy ngoại tuyến (`--network none`), giới hạn bộ nhớ và không gắn volume, kiểm tra bảng `__ef_migrations` trong `platform`, `feed`, `identity` và `ingestion` đều có ít nhất một dòng (khớp với cơ sở dữ liệu đang chạy nếu stack đang hoạt động), đồng thời chỉ in số lượng bản ghi tổng hợp (`feed.items`, `feed.sources` và người dùng `identity`).
+- **Kiểm tra kết quả và lỗi**:
+  ```bash
+  systemctl --user --failed
+  journalctl --user -u ariadnev-feed-backup.service -u ariadnev-feed-restore-check.service
+  ```
