@@ -1,0 +1,151 @@
+# Hosting the backend on HP
+
+[Tiếng Việt](../vi/runbooks/hosting-on-hp.md)
+
+This runbook describes the host layout, safety rules, secret management, and manual lifecycle commands for running the AriadnevFeed backend on the HP host with Docker Compose behind a Cloudflare Tunnel.
+
+## Layout on HP
+
+Runtime directories live under `~/srv/ariadnev-feed/` (mode `0700`):
+
+- `~/srv/ariadnev-feed/source` — clean repository checkout used to check out reviewed release tags and build container images locally.
+- `~/srv/ariadnev-feed/releases/<tag>` — per-tag release snapshots.
+- `~/srv/ariadnev-feed/current` — active release directory referenced by host scripts and systemd user units.
+- `~/srv/ariadnev-feed/backups` — verified PostgreSQL custom-format dumps (`pg_dump -Fc`, mode `0600`, user-owned).
+- `~/srv/ariadnev-feed/state` — persistent host state markers, including `state/public-enabled` which gates public tunnel exposure.
+
+Compose definitions live inside the backend repository under `deploy/hp/`:
+
+- `deploy/hp/compose.yaml` — shared service definitions with no embedded project name (`-p` is always passed explicitly).
+- `deploy/hp/projects/production.yaml` and `deploy/hp/projects/rehearsal.yaml` — per-project overrides for fixed subnets, static `edge` IPv4 addresses, trusted proxy CIDR, and loopback Grafana binding.
+- `deploy/hp/compose.release.yaml` and the optional-secret override (both git-ignored) — generated per run by `deploy/hp/compose-up.sh` to pin `ariadnev-feed-api:<tag>` and `ariadnev-feed-ingestion:<tag>` and drop mappings for optional secrets that are not provisioned.
+
+Fixed Compose project names and IPv4 networks (all allocated inside `172.30.224.0/19`, IPv6 disabled):
+
+| Setting | Production (`ariadnev-feed`) | Rehearsal (`ariadnev-feed-rehearsal`) | Purpose |
+|---|---|---|---|
+| Compose project | `ariadnev-feed` | `ariadnev-feed-rehearsal` | Isolated containers, volumes, and networks |
+| `edge` network | `172.30.250.0/24` | `172.30.240.0/24` | Bridge for `cloudflared` (`.10`) and `api` (`.20`) |
+| `data` network | `172.30.251.0/24` | `172.30.241.0/24` | `internal: true` (no Internet egress): `api`, `ingestion`, `migrate`, `postgres`, `rabbitmq`, `valkey`, `otel-lgtm` |
+| `egress` network | `172.30.252.0/24` | `172.30.242.0/24` | Bridge for `ingestion` outbound feed fetching |
+| `ops` network | `172.30.253.0/24` | `172.30.243.0/24` | Bridge for `otel-lgtm` |
+| Grafana port | `127.0.0.1:13000` | `127.0.0.1:13100` | Loopback-only observability UI (no other published ports) |
+| Trusted proxy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (`cloudflared` only) |
+
+Traffic enters exclusively through the outbound Cloudflare Tunnel on `cloudflared` (`.10`) and forwards over the `edge` network to `api` (`.20:8080`). No inbound ports are opened on the host firewall or router, and `ufw route deny` rules block containers in `172.30.224.0/19` from initiating connections to `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10`, and `169.254.0.0/16` while keeping host DNS on `172.17.0.1:53` reachable.
+
+## Safety rules
+
+- **Reserve `ariadnev-feed` for production release automation**: only `deploy-release.sh`, `rollback.sh`, `tunnel-on.sh`, `tunnel-off.sh`, and the production systemd user units (`ariadnev-feed.service`, `ariadnev-feed-tunnel.service`) may pass project name `ariadnev-feed`. Tests, rehearsals, and diagnostic runs must always use a distinct project name such as `ariadnev-feed-rehearsal` or `ariadnev-feed-test`.
+- **Never tear down or prune production**: never run `docker compose down`, `docker volume rm`, `docker volume prune`, `docker system prune`, or `docker image prune -a` against `ariadnev-feed`. No script under `deploy/hp/` executes `down`, volume deletion, or prune commands on production.
+- **Keep `deploy/hp/lib.sh` teardown and context guards intact**:
+  - `refuse_production_teardown <project>` exits non-zero whenever `<project>` equals `ariadnev-feed`. `deploy/hp/rehearsal-teardown.sh` calls it before tearing down `ariadnev-feed-rehearsal`.
+  - `require_release_context` refuses to start production unless `ARIADNEV_DEPLOY_CONTEXT=release` is set by the release or tunnel scripts.
+- **Dump and verify before every migration**: whenever the PostgreSQL volume exists, create a custom-format dump (`pg_dump -Fc`) and verify it (`pg_restore --list`) in the same run before running `--ops migrate`. Refuse migrations without a verified dump, and use expand-then-contract compatible migrations so rollbacks stay safe.
+- **Gate public exposure with `state/public-enabled`**: `~/srv/ariadnev-feed/state/public-enabled` is created only by `tunnel-on.sh` and removed only by `tunnel-off.sh`. Production runs enable `--profile public` only when this marker exists, and deploys/rollbacks preserve it. Because `docker compose start` without `-f` starts all existing containers regardless of profile, disabling the tunnel must stop and remove the `cloudflared` container while private startup targets only the private services explicitly.
+- **No AppHost or image builds during release/deploy**: never run the Aspire AppHost or build container images while a release gate or deploy is in progress, protecting host memory headroom.
+
+## Secrets
+
+### Secret references and delivery
+
+`deploy/hp/secret-refs.txt` is the single list mapping each Compose variable (`DEPLOY_<suffix>`), vault reference suffix, target services, and `required` or `optional` status. Vault reference names are formed as `<prefix><suffix>`:
+
+- **Production**: prefix `ARIADNEV_PROD_`, vault environment `production`.
+- **Rehearsal**: prefix `ARIADNEV_REHEARSAL_`, vault environment `development`.
+
+Local AppHost development references (`ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`) are never used by either project. Never print, log, or commit secret values.
+
+- **Required suffixes**: `POSTGRES_SUPERUSER_PASSWORD`, `POSTGRES_APP_PASSWORD`, `PLATFORM_CONNECTION_STRING`, `RABBITMQ_PASSWORD`, `BROKER_CONNECTION_STRING`, `VALKEY_PASSWORD`, `VALKEY_CONNECTION_STRING`, `WEB_CLIENT_SECRET`, `IDENTITY_SIGNING_PFX`, `IDENTITY_SIGNING_PFX_PASSWORD`, `IDENTITY_ENCRYPTION_PFX`, `IDENTITY_ENCRYPTION_PFX_PASSWORD`, `DATA_PROTECTION_PFX`, `DATA_PROTECTION_PFX_PASSWORD`.
+- **Optional suffixes**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`.
+- **Certificate rollover slots (present only during rollover)**: `IDENTITY_SIGNING_PFX_PREVIOUS`, `IDENTITY_SIGNING_PFX_PREVIOUS_PASSWORD`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS_PASSWORD`, `DATA_PROTECTION_PFX_PREVIOUS`, `DATA_PROTECTION_PFX_PREVIOUS_PASSWORD`.
+
+Compose injects secrets from `DEPLOY_<suffix>` environment bindings into `/run/secrets/`. Because Docker Compose 5.6.1 rejects `environment:`-sourced secrets when `read_only: true` is set, secret-taking services set `read_only: false` while retaining `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: [/tmp]`, and non-root UIDs. Both .NET hosts load `/run/secrets/` via `SecretsDirectory=/run/secrets`, and the `rabbitmq` entrypoint writes `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) from `/run/secrets/`.
+
+### Initial provisioning
+
+Run `deploy/hp/provision-secrets.sh` to generate missing passwords (`openssl rand`), build connection strings in memory, and generate RSA 3072 PKCS#12 certificates (730-day validity) inside a `0700` temporary directory under `$XDG_RUNTIME_DIR` that is shredded on exit:
+
+```bash
+# Rehearsal (development vault environment)
+bash deploy/hp/provision-secrets.sh --prefix ARIADNEV_REHEARSAL_ --environment development
+
+# Production (run from the reviewed release tag checkout)
+bash deploy/hp/provision-secrets.sh --prefix ARIADNEV_PROD_ --environment production
+```
+
+The script checks existence with `ak secrets get <ref> --json` (metadata only, never `--reveal`), never overwrites existing references, and prints only `<ref> stored` or `<ref> exists`. Store optional external credentials (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`) interactively with `ak secrets set <PREFIX><SUFFIX> --environment <ENV>` at the hidden prompt.
+
+### Rotation per secret class
+
+Use `--prefix ARIADNEV_PROD_ --environment production --project production` for production or `--prefix ARIADNEV_REHEARSAL_ --environment development --project rehearsal` for rehearsal.
+
+- **`POSTGRES_APP_PASSWORD` and `POSTGRES_SUPERUSER_PASSWORD`**:
+  1. Rotate the live database role password first, update the vault reference with `--force`, and rebuild `PLATFORM_CONNECTION_STRING`:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --project <production|rehearsal> --rotate POSTGRES_APP_PASSWORD
+     ```
+     (Pass `POSTGRES_SUPERUSER_PASSWORD` when rotating the superuser password.) The script applies `ALTER ROLE ... PASSWORD` via `docker exec ... psql` reading the new secret from stdin before updating the vault.
+  2. Redeploy with `compose-up.sh` so `api` and `ingestion` load the rebuilt `PLATFORM_CONNECTION_STRING` and stay healthy.
+
+- **`RABBITMQ_PASSWORD`**:
+  1. Rotate the live broker password via `rabbitmqctl change_password`, update the vault reference with `--force`, and rebuild `BROKER_CONNECTION_STRING`:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --project <production|rehearsal> --rotate RABBITMQ_PASSWORD
+     ```
+  2. Redeploy with `compose-up.sh` so `rabbitmq`, `api`, and `ingestion` pick up the updated credentials.
+
+- **`VALKEY_PASSWORD`**:
+  1. Valkey reads `--requirepass` at container startup and runs without disk persistence (`--save "" --appendonly no`). Rotate `VALKEY_PASSWORD` and rebuild `VALKEY_CONNECTION_STRING` in the `ak` vault without printing values:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --rotate VALKEY_PASSWORD
+     ```
+  2. Redeploy with `compose-up.sh` so `valkey` restarts with the new `/run/secrets/` file while `api` and `ingestion` receive the updated `VALKEY_CONNECTION_STRING` together.
+
+- **PKCS#12 certificate rollover (`IDENTITY_SIGNING_PFX`, `IDENTITY_ENCRYPTION_PFX`, `DATA_PROTECTION_PFX`)**:
+  Each certificate kind supports a `current` (`0`) slot and an optional `previous` (`1`) slot. Data Protection encrypts new keys with `current` while decrypting with both `current` and `previous`.
+  1. Roll the target certificate kind so the active certificate and password move to `*_PREVIOUS` and a fresh 730-day certificate becomes `current`:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --rotate IDENTITY_SIGNING_PFX
+     ```
+     (Use `IDENTITY_ENCRYPTION_PFX` or `DATA_PROTECTION_PFX` for the other kinds.)
+  2. Redeploy with `compose-up.sh` so running hosts accept both `current` and `previous`. When rolling `IDENTITY_SIGNING_PFX`, confirm `api` stays healthy and `/v1/.well-known/jwks` advertises two signing keys.
+  3. Retain the `_PREVIOUS` slot until all tokens/keys issued under the old certificate have expired (14-day refresh-token lifetime for encryption, ID-token plus JWKS cache lifetime for signing, and key rotation/expiry for Data Protection), then delete the `_PREVIOUS` references and redeploy.
+
+Rotate `WEB_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `CLOUDFLARE_TUNNEL_TOKEN` by updating the corresponding reference in `ak` (alongside the matching external client/provider configuration) and redeploying via `compose-up.sh`.
+
+### Vault approval prompts and re-approval triggers
+
+Unattended boot and crash recovery never call `ak`. Attended deploys inject secrets via an ephemeral `age` bundle (`ak secrets bundle keygen`, `ak secrets bundle create`, and `ak secrets run --bundle`, followed immediately by `shred -u` of key and bundle), which removes the 16-`--env`-pair limit of direct `ak secrets run --env`.
+
+When `ak` prompts for exec-grant approval (exit code `8` for pending requests, `9` for cool-down), run `ak secrets approve` in your own terminal for `/usr/bin/docker` with the matching purpose (`ariadnev-feed-deploy` for production, `ariadnev-feed-rehearsal` for rehearsal) and re-run the deploy command. Choosing **Allow for a while** grants a 24-hour window. Re-approval is triggered by any of:
+
+1. **24-hour expiry** of an **Allow for a while** grant.
+2. **Caller binary or fingerprint change** (for example, updating a caller wrapper or running from a different terminal caller).
+3. **`/usr/bin/docker` update** that changes the Docker binary hash.
+4. **Distinct project slot** (`deploy/hp/compose-up.sh` keeps `--project` fixed so new release tag directories do not create a new slot).
+
+## Start and stop by hand
+
+Production (`ariadnev-feed`) requires `ARIADNEV_DEPLOY_CONTEXT=release` and is managed by the release/tunnel scripts and systemd user units. On host boot or manual restart of existing containers, Docker reuses existing containers and their `/run/secrets/*` mounts cleanly without calling `ak`.
+
+Run the rehearsal stack (`ariadnev-feed-rehearsal`) manually after provisioning rehearsal secrets and building `<image-tag>` locally (with no AppHost running):
+
+```bash
+# 1. Run database migrations (one-off ops container, removed on exit)
+bash deploy/hp/compose-up.sh --project rehearsal <image-tag> --ops migrate
+
+# 2. Start or update all rehearsal services and wait for healthy checks
+bash deploy/hp/compose-up.sh --project rehearsal <image-tag>
+bash deploy/hp/wait-healthy.sh ariadnev-feed-rehearsal
+
+# 3. Stop and remove rehearsal containers and volumes (refuses production)
+bash deploy/hp/rehearsal-teardown.sh
+```
+
+To pause and resume existing rehearsal containers without recreating secrets or touching volumes, stop them and start the private services explicitly by name (avoiding `docker compose start` without service names, which starts every existing container regardless of profile):
+
+```bash
+docker compose -p ariadnev-feed-rehearsal stop
+docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
+```

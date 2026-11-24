@@ -1,0 +1,156 @@
+---
+source: docs/runbooks/hosting-on-hp.md
+source_sha256: 8e86d4da9158576f3c5d7f6bced03f2e7c0de073e523fa85183e0b9b340e7f37
+---
+
+# Vận hành backend trên máy HP
+
+[Bản gốc tiếng Anh](../../runbooks/hosting-on-hp.md)
+
+Sổ tay vận hành này mô tả cấu trúc thư mục và mạng trên máy chủ HP, các quy tắc an toàn, quản lý bí mật và các lệnh khởi động/dừng thủ công khi chạy backend AriadnevFeed bằng Docker Compose phía sau Cloudflare Tunnel.
+
+## Cấu trúc trên máy HP
+
+Các thư mục runtime nằm dưới `~/srv/ariadnev-feed/` (quyền `0700`):
+
+- `~/srv/ariadnev-feed/source` — bản checkout sạch của kho mã nguồn dùng để checkout các release tag đã duyệt và build image container tại chỗ.
+- `~/srv/ariadnev-feed/releases/<tag>` — bản phát hành theo từng tag.
+- `~/srv/ariadnev-feed/current` — thư mục phát hành đang hoạt động được các script trên máy và systemd user unit tham chiếu.
+- `~/srv/ariadnev-feed/backups` — bản sao lưu PostgreSQL định dạng custom (`pg_dump -Fc`, quyền `0600`, thuộc sở hữu người dùng).
+- `~/srv/ariadnev-feed/state` — các tệp đánh dấu trạng thái bền vững trên máy, bao gồm `state/public-enabled` để bật/tắt việc mở tunnel ra công khai.
+
+Các tệp định nghĩa Compose nằm trong kho backend dưới `deploy/hp/`:
+
+- `deploy/hp/compose.yaml` — định nghĩa dịch vụ dùng chung không gắn cứng tên project (tham số `-p` luôn được truyền tường minh).
+- `deploy/hp/projects/production.yaml` và `deploy/hp/projects/rehearsal.yaml` — tệp ghi đè theo từng project cho dải mạng cố định, địa chỉ IPv4 tĩnh trên `edge`, CIDR proxy tin cậy và cổng Grafana chỉ nghe trên loopback.
+- `deploy/hp/compose.release.yaml` và tệp ghi đè bí mật tùy chọn (cả hai đều nằm trong `.gitignore`) — được `deploy/hp/compose-up.sh` sinh ra theo từng lần chạy để ghim `ariadnev-feed-api:<tag>` và `ariadnev-feed-ingestion:<tag>` cũng như bỏ ánh xạ của các bí mật tùy chọn chưa được cấp phát.
+
+Tên Compose project và các mạng IPv4 cố định (tất cả nằm trong dải `172.30.224.0/19`, tắt IPv6):
+
+| Thành phần | Production (`ariadnev-feed`) | Diễn tập (`ariadnev-feed-rehearsal`) | Mục đích |
+|---|---|---|---|
+| Compose project | `ariadnev-feed` | `ariadnev-feed-rehearsal` | Tách biệt container, volume và mạng |
+| Mạng `edge` | `172.30.250.0/24` | `172.30.240.0/24` | Bridge cho `cloudflared` (`.10`) và `api` (`.20`) |
+| Mạng `data` | `172.30.251.0/24` | `172.30.241.0/24` | `internal: true` (không ra Internet): `api`, `ingestion`, `migrate`, `postgres`, `rabbitmq`, `valkey`, `otel-lgtm` |
+| Mạng `egress` | `172.30.252.0/24` | `172.30.242.0/24` | Bridge cho `ingestion` đi lấy nguồn feed bên ngoài |
+| Mạng `ops` | `172.30.253.0/24` | `172.30.243.0/24` | Bridge cho `otel-lgtm` |
+| Cổng Grafana | `127.0.0.1:13000` | `127.0.0.1:13100` | Giao diện quan sát chỉ mở trên loopback (không mở cổng nào khác) |
+| Proxy tin cậy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (chỉ tin `cloudflared`) |
+
+Lưu lượng chỉ đi vào qua kết nối outbound của Cloudflare Tunnel trên `cloudflared` (`.10`) rồi chuyển tiếp qua mạng `edge` tới `api` (`.20:8080`). Không mở bất kỳ cổng inbound nào trên tường lửa máy chủ hay router, và các quy tắc `ufw route deny` chặn container trong dải `172.30.224.0/19` mở kết nối tới `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10` và `169.254.0.0/16` trong khi vẫn giữ DNS máy chủ tại `172.17.0.1:53` hoạt động bình thường.
+
+## Quy tắc an toàn
+
+- **Dành riêng tên `ariadnev-feed` cho tự động hóa phát hành production**: chỉ `deploy-release.sh`, `rollback.sh`, `tunnel-on.sh`, `tunnel-off.sh` và các systemd user unit của production (`ariadnev-feed.service`, `ariadnev-feed-tunnel.service`) được phép dùng tên project `ariadnev-feed`. Mọi lần chạy thử nghiệm, diễn tập hoặc kiểm tra phải luôn dùng tên project khác như `ariadnev-feed-rehearsal` hoặc `ariadnev-feed-test`.
+- **Không bao giờ gỡ bỏ hoặc dọn sạch production**: không bao giờ chạy `docker compose down`, `docker volume rm`, `docker volume prune`, `docker system prune` hay `docker image prune -a` đối với `ariadnev-feed`. Không có script nào dưới `deploy/hp/` thực thi `down`, xóa volume hay prune trên production.
+- **Giữ nguyên các chốt chặn tháo dỡ và ngữ cảnh trong `deploy/hp/lib.sh`**:
+  - `refuse_production_teardown <project>` thoát với mã khác 0 bất cứ khi nào `<project>` là `ariadnev-feed`. `deploy/hp/rehearsal-teardown.sh` gọi hàm này trước khi dọn `ariadnev-feed-rehearsal`.
+  - `require_release_context` từ chối khởi động production nếu biến `ARIADNEV_DEPLOY_CONTEXT=release` chưa được các script phát hành hoặc điều khiển tunnel thiết lập.
+- **Sao lưu và kiểm tra bản sao lưu trước mọi lần migrate**: bất cứ khi nào volume PostgreSQL đã tồn tại, phải tạo bản sao lưu định dạng custom (`pg_dump -Fc`) và kiểm tra đọc được (`pg_restore --list`) ngay trong cùng lượt chạy trước khi thực thi `--ops migrate`. Từ chối chạy migration nếu thiếu bản sao lưu đã kiểm tra trong lượt đó, và dùng migration tương thích kiểu expand-then-contract để việc rollback luôn an toàn.
+- **Kiểm soát mở công khai qua `state/public-enabled`**: `~/srv/ariadnev-feed/state/public-enabled` chỉ được tạo bởi `tunnel-on.sh` và chỉ được xóa bởi `tunnel-off.sh`. Production chỉ bật `--profile public` khi tệp đánh dấu này tồn tại, và các lệnh triển khai hay rollback đều bảo toàn trạng thái đó. Vì `docker compose start` không kèm `-f` sẽ khởi động mọi container đang có bất kể profile, việc tắt tunnel phải dừng và xóa container `cloudflared`, còn khởi động nội bộ chỉ gọi tường minh các dịch vụ private.
+- **Không chạy AppHost hoặc build image trong lúc kiểm tra phát hành/triển khai**: không chạy Aspire AppHost hay build container image khi release gate hoặc deploy đang diễn ra để bảo toàn dư địa RAM trên máy.
+
+## Bí mật
+
+### Danh sách tham chiếu bí mật và cách đưa vào container
+
+`deploy/hp/secret-refs.txt` là danh sách duy nhất ánh xạ mỗi biến Compose (`DEPLOY_<suffix>`), hậu tố tham chiếu vault, các dịch vụ nhận bí mật và trạng thái `required` hoặc `optional`. Tên tham chiếu vault được ghép theo dạng `<prefix><suffix>`:
+
+- **Production**: tiền tố `ARIADNEV_PROD_`, môi trường vault `production`.
+- **Diễn tập**: tiền tố `ARIADNEV_REHEARSAL_`, môi trường vault `development`.
+
+Các tham chiếu phát triển cục bộ của AppHost (`ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`) không bao giờ được dùng cho hai project trên. Tuyệt đối không in, ghi log hoặc commit giá trị bí mật.
+
+- **Hậu tố bắt buộc**: `POSTGRES_SUPERUSER_PASSWORD`, `POSTGRES_APP_PASSWORD`, `PLATFORM_CONNECTION_STRING`, `RABBITMQ_PASSWORD`, `BROKER_CONNECTION_STRING`, `VALKEY_PASSWORD`, `VALKEY_CONNECTION_STRING`, `WEB_CLIENT_SECRET`, `IDENTITY_SIGNING_PFX`, `IDENTITY_SIGNING_PFX_PASSWORD`, `IDENTITY_ENCRYPTION_PFX`, `IDENTITY_ENCRYPTION_PFX_PASSWORD`, `DATA_PROTECTION_PFX`, `DATA_PROTECTION_PFX_PASSWORD`.
+- **Hậu tố tùy chọn**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`.
+- **Slot xoay vòng chứng chỉ (chỉ có trong thời gian chuyển tiếp)**: `IDENTITY_SIGNING_PFX_PREVIOUS`, `IDENTITY_SIGNING_PFX_PREVIOUS_PASSWORD`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS_PASSWORD`, `DATA_PROTECTION_PFX_PREVIOUS`, `DATA_PROTECTION_PFX_PREVIOUS_PASSWORD`.
+
+Compose gắn các bí mật từ biến môi trường `DEPLOY_<suffix>` thành tệp dưới `/run/secrets/`. Vì Docker Compose 5.6.1 từ chối bí mật nguồn `environment:` khi đặt `read_only: true`, các dịch vụ nhận bí mật đặt `read_only: false` nhưng vẫn giữ `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: [/tmp]` và UID không phải root. Hai host .NET nạp `/run/secrets/` qua `SecretsDirectory=/run/secrets`, còn entrypoint của `rabbitmq` ghi `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) từ `/run/secrets/`.
+
+### Cấp phát ban đầu
+
+Chạy `deploy/hp/provision-secrets.sh` để sinh các mật khẩu còn thiếu (`openssl rand`), dựng chuỗi kết nối trong bộ nhớ và tạo các chứng chỉ PKCS#12 RSA 3072 (hạn 730 ngày) trong thư mục tạm quyền `0700` dưới `$XDG_RUNTIME_DIR` được hủy bằng `shred` khi thoát:
+
+```bash
+# Diễn tập (môi trường vault development)
+bash deploy/hp/provision-secrets.sh --prefix ARIADNEV_REHEARSAL_ --environment development
+
+# Production (chạy từ bản checkout của release tag đã duyệt)
+bash deploy/hp/provision-secrets.sh --prefix ARIADNEV_PROD_ --environment production
+```
+
+Script kiểm tra sự tồn tại bằng `ak secrets get <ref> --json` (chỉ đọc metadata, không dùng `--reveal`), không bao giờ ghi đè tham chiếu đã có, và chỉ in `<ref> stored` hoặc `<ref> exists`. Các thông tin xác thực ngoài tùy chọn (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`) được nhập tương tác bằng `ak secrets set <PREFIX><SUFFIX> --environment <ENV>` tại dấu nhắc ẩn.
+
+### Quy trình xoay vòng theo từng loại bí mật
+
+Dùng `--prefix ARIADNEV_PROD_ --environment production --project production` cho production hoặc `--prefix ARIADNEV_REHEARSAL_ --environment development --project rehearsal` cho diễn tập.
+
+- **`POSTGRES_APP_PASSWORD` và `POSTGRES_SUPERUSER_PASSWORD`**:
+  1. Đổi mật khẩu role đang chạy trong cơ sở dữ liệu trước, cập nhật tham chiếu vault bằng `--force` và dựng lại `PLATFORM_CONNECTION_STRING`:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --project <production|rehearsal> --rotate POSTGRES_APP_PASSWORD
+     ```
+     (Truyền `POSTGRES_SUPERUSER_PASSWORD` khi xoay vòng mật khẩu superuser.) Script chạy `ALTER ROLE ... PASSWORD` qua `docker exec ... psql` đọc giá trị mới từ stdin trước khi cập nhật vault.
+  2. Triển khai lại bằng `compose-up.sh` để `api` và `ingestion` nhận tệp `PLATFORM_CONNECTION_STRING` mới và duy trì trạng thái khỏe mạnh.
+
+- **`RABBITMQ_PASSWORD`**:
+  1. Đổi mật khẩu broker đang chạy qua `rabbitmqctl change_password`, cập nhật tham chiếu vault bằng `--force` và dựng lại `BROKER_CONNECTION_STRING`:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --project <production|rehearsal> --rotate RABBITMQ_PASSWORD
+     ```
+  2. Triển khai lại bằng `compose-up.sh` để `rabbitmq`, `api` và `ingestion` nhận thông tin xác thực mới.
+
+- **`VALKEY_PASSWORD`**:
+  1. Valkey đọc `--requirepass` khi container khởi động và chạy không lưu xuống đĩa (`--save "" --appendonly no`). Xoay vòng `VALKEY_PASSWORD` và dựng lại `VALKEY_CONNECTION_STRING` trong `ak` vault mà không in giá trị:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --rotate VALKEY_PASSWORD
+     ```
+  2. Triển khai lại bằng `compose-up.sh` để `valkey` khởi động lại với tệp `/run/secrets/` mới đồng thời `api` và `ingestion` nhận `VALKEY_CONNECTION_STRING` mới cùng lúc.
+
+- **Xoay vòng chứng chỉ PKCS#12 (`IDENTITY_SIGNING_PFX`, `IDENTITY_ENCRYPTION_PFX`, `DATA_PROTECTION_PFX`)**:
+  Mỗi loại chứng chỉ hỗ trợ một slot `current` (`0`) và một slot `previous` (`1`) tùy chọn. Data Protection mã hóa khóa mới bằng `current` trong khi giải mã được bằng cả `current` và `previous`.
+  1. Xoay vòng loại chứng chỉ mục tiêu để chứng chỉ và mật khẩu hiện hành chuyển sang `*_PREVIOUS` và một chứng chỉ 730 ngày mới trở thành `current`:
+     ```bash
+     bash deploy/hp/provision-secrets.sh --prefix <PREFIX> --environment <ENV> --rotate IDENTITY_SIGNING_PFX
+     ```
+     (Dùng `IDENTITY_ENCRYPTION_PFX` hoặc `DATA_PROTECTION_PFX` cho các loại còn lại.)
+  2. Triển khai lại bằng `compose-up.sh` để các host đang chạy chấp nhận cả `current` lẫn `previous`. Khi xoay vòng `IDENTITY_SIGNING_PFX`, kiểm tra `api` vẫn khỏe mạnh và `/v1/.well-known/jwks` công bố hai khóa ký.
+  3. Giữ slot `_PREVIOUS` cho tới khi mọi token/khóa cấp theo chứng chỉ cũ hết hiệu lực (14 ngày theo vòng đời refresh token đối với encryption, vòng đời ID token cộng thời gian cache JWKS đối với signing, và tới khi các khóa Data Protection mã hóa bằng chứng chỉ cũ đã xoay vòng/hết hạn), sau đó xóa các tham chiếu `_PREVIOUS` và triển khai lại một lần nữa.
+
+Xoay vòng `WEB_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` và `CLOUDFLARE_TUNNEL_TOKEN` bằng cách cập nhật tham chiếu tương ứng trong `ak` (cùng phía client/nhà cung cấp tương ứng nếu có) rồi triển khai lại qua `compose-up.sh`.
+
+### Dấu nhắc phê duyệt `ak` và các điều kiện phải duyệt lại
+
+Quá trình khởi động cùng hệ thống và tự phục hồi khi gặp sự cố không bao giờ gọi `ak`. Các lượt triển khai có người vận hành bơm bí mật qua gói `age` tạm thời (`ak secrets bundle keygen`, `ak secrets bundle create` và `ak secrets run --bundle`, sau đó `shred -u` ngay khóa và gói), giúp loại bỏ giới hạn tối đa 16 cặp `--env` của `ak secrets run --env` trực tiếp.
+
+Khi `ak` yêu cầu phê duyệt exec-grant (mã thoát `8` khi đang chờ duyệt, `9` khi đang trong thời gian chờ cool-down), chạy `ak secrets approve` trong terminal của bạn cho `/usr/bin/docker` với đúng purpose (`ariadnev-feed-deploy` cho production, `ariadnev-feed-rehearsal` cho diễn tập) rồi chạy lại lệnh triển khai. Chọn **Allow for a while** sẽ cấp phép trong cửa sổ 24 giờ. Cần phê duyệt lại khi xảy ra một trong các thay đổi sau:
+
+1. **Hết hạn 24 giờ** của lần phê duyệt **Allow for a while**.
+2. **Thay đổi chương trình gọi hoặc fingerprint** (ví dụ cập nhật wrapper gọi lệnh hoặc chạy từ một caller terminal khác).
+3. **Cập nhật `/usr/bin/docker`** làm thay đổi hash tệp thực thi Docker.
+4. **Khác project slot** (`deploy/hp/compose-up.sh` giữ cố định `--project` nên các thư mục release tag mới không tạo slot mới).
+
+## Khởi động và dừng thủ công
+
+Production (`ariadnev-feed`) yêu cầu `ARIADNEV_DEPLOY_CONTEXT=release` và được vận hành qua các script phát hành/tunnel cùng các systemd user unit. Khi máy khởi động lại hoặc khởi động lại các container sẵn có, Docker tái sử dụng trực tiếp các container và điểm gắn `/run/secrets/*` hiện có mà không cần gọi `ak`.
+
+Chạy stack diễn tập (`ariadnev-feed-rehearsal`) thủ công sau khi đã cấp phát bí mật diễn tập và build cục bộ `<image-tag>` (không bật AppHost):
+
+```bash
+# 1. Chạy database migration (container ops chạy một lần, tự xóa khi thoát)
+bash deploy/hp/compose-up.sh --project rehearsal <image-tag> --ops migrate
+
+# 2. Khởi động hoặc cập nhật toàn bộ dịch vụ diễn tập và chờ đạt trạng thái healthy
+bash deploy/hp/compose-up.sh --project rehearsal <image-tag>
+bash deploy/hp/wait-healthy.sh ariadnev-feed-rehearsal
+
+# 3. Dừng và gỡ bỏ container cùng volume diễn tập (từ chối production)
+bash deploy/hp/rehearsal-teardown.sh
+```
+
+Để tạm dừng và khởi động lại các container diễn tập sẵn có mà không tạo lại bí mật hay đụng tới volume, hãy dừng rồi khởi động tường minh các dịch vụ private theo tên (tránh chạy `docker compose start` không kèm tên dịch vụ vì lệnh đó khởi động mọi container đang có bất kể profile):
+
+```bash
+docker compose -p ariadnev-feed-rehearsal stop
+docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
+```
