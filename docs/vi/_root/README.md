@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 82cc9999eb7220c7022d014d7c89c0817dbe74f0db53e14efefc12e3f0e3d229
+source_sha256: 3c83974174deaa11f89a02ed5a4b6919bd51f3173087e4d44ff657d36ac0f191
 ---
 
 # Backend AriadnevFeed
@@ -51,6 +51,17 @@ k6 run load/smoke.js
 ```
 
 Aspire cấp chuỗi kết nối PostgreSQL, Valkey và RabbitMQ. AppHost tạo bản sao lưu PostgreSQL trong `.local/backups/` và kiểm tra `pg_restore` đọc được bản sao lưu trước khi chạy migration. Với cơ sở dữ liệu quản lý riêng, sao lưu và kiểm tra trước rồi chạy dịch vụ thu thập với `--migrate` và cấu hình `ConnectionStrings__platform` phù hợp.
+
+Để phục vụ kiểm tra sức khỏe trong container không có shell hoặc `curl`, cả `AriadnevFeed.Api` lẫn `AriadnevFeed.Ingestion` đều nhận `--health-probe <url>` làm tham số đầu tiên. Trước khi dựng host hoặc ghi log cấu hình, probe gửi một yêu cầu `GET` với thời gian chờ 3 giây và thoát với mã `0` khi nhận `200 OK`, `1` khi gặp trạng thái khác hoặc hết thời gian chờ, và `2` nếu URL không có dạng `http://localhost:<port>/...` hoặc `http://127.0.0.1:<port>/...` kèm cổng tường minh.
+
+## Cấu hình production
+
+Khi triển khai bằng container, các khóa cấu hình dưới đây kiểm soát việc tin cậy proxy, listener nội bộ và lọc `Host` (chỉ liệt kê tên khóa; chỉ nạp giá trị bí mật khi chạy):
+
+- **`Hosting:TrustedProxyNetworks`**: danh sách tùy chọn các dải mạng CIDR của proxy tin cậy (ví dụ địa chỉ `/32` của reverse proxy hoặc tunnel connector). Khi có giá trị, API bật `UseForwardedHeaders` ở đầu pipeline, chỉ nhận `X-Forwarded-For` và `X-Forwarded-Proto` từ các mạng đó với `ForwardLimit` bằng `1`. Giá trị CIDR không hợp lệ sẽ làm dịch vụ dừng ngay khi khởi động; `X-Forwarded-Host` không bao giờ được tin cậy.
+- **`GrpcListenAddress`**: địa chỉ IP mà `AriadnevFeed.Ingestion` lắng nghe cho gRPC (mặc định là loopback; listener health HTTP luôn giữ trên loopback). Chuỗi IP không hợp lệ sẽ làm dịch vụ dừng khi khởi động.
+- **`AllowedHosts`**: bộ lọc `Host` chuẩn của ASP.NET Core; cần bao gồm tên miền công khai của API cùng với `localhost` để probe sẵn sàng truy cập được `/v1/health/ready`, trong khi các header `Host` lạ nhận mã `400`.
+- **`ManagementPort`** và **`ManagementHost`**: gắn listener quản trị nội bộ của API (nơi phục vụ `/v1/health/ready`). Luôn giữ listener quản trị tách khỏi mạng công khai.
 
 ## Kiểm tra
 
