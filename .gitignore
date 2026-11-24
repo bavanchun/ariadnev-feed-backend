@@ -5,3 +5,5 @@ TestResults/
 *.user
 [.]env
 [.]env.*
+deploy/hp/compose.release.yaml
+deploy/hp/compose.optional-secrets.yaml
