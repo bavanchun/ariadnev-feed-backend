@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 91f193c8c9e083abfc17c3114c5f1be9cb36c5c31a393b4de55fc53f2ec53580
+source_sha256: 9c58bab4ed08c071430a32d850124abab091a5ca4e5a4e0dcd0985aea24e3095
 ---
 
 # Backend AriadnevFeed
@@ -73,6 +73,18 @@ Khi triển khai bằng container, các khóa cấu hình dưới đây kiểm s
   - **Điều hướng trình duyệt** (`/v1/connect/authorize`, `/v1/connect/github/callback`, `/v1/connect/endsession`; `NavigationPermitLimit`: `20` mỗi `60` giây): phân tách khóa theo IP client.
   - **Các endpoint client** (`/v1/connect/token`, `/v1/connect/revoke`, `/v1/connect/userinfo`): các yêu cầu chưa xác thực và xác thực client hoặc bearer thất bại dùng chung giới hạn theo IP (`UnauthenticatedClientPermitLimit`: `30` mỗi `60` giây); sau khi OpenIddict xác thực thành công, các yêu cầu token/revocation dùng bucket theo `client_id` (`AuthenticatedClientPermitLimit`: `600` mỗi `60` giây) và `userinfo` dùng bucket theo `sub` (`UserInfoPermitLimit`: `120` mỗi `60` giây). **Đo đạc lại khi BFF đi vào hoạt động.**
 - **Header cache cho phản hồi thử thách**: các phản hồi `401` và `403` dưới `/v1` luôn mang `Cache-Control: no-store` mà không thay đổi `Vary`.
+
+## Ảnh container
+
+Kho mã nguồn đi kèm [Dockerfile](../../../Dockerfile) đa tầng với hai target không chạy bằng root (`api` và `ingestion`), xây dựng trên các ảnh nền Ubuntu Noble chiseled được ghim bằng digest:
+
+```bash
+docker build --target api -t ariadnev-feed-api:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+```
+
+- **Ghim digest ảnh nền**: các tầng build và runtime ghim chính xác digest danh sách manifest MCR (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` để build/publish và `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` để chạy). Cập nhật các mã ghim này thủ công thay vì PR tự động: truy vấn digest chỉ mục OCI của MCR bằng `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, cập nhật [Dockerfile](../../../Dockerfile) (cùng manifest triển khai và bảng phụ thuộc của workspace), rồi kiểm chứng ở máy local.
+- **Người dùng chạy và probe kiểm tra sức khỏe**: cả hai target chạy bằng người dùng không có quyền root `$APP_UID` (`1654`) và không khai báo chỉ thị `HEALTHCHECK` trong [Dockerfile](../../../Dockerfile) (Compose sẽ định nghĩa healthcheck riêng cho từng dịch vụ). Cả hai tệp thực thi đều hỗ trợ `--health-probe http://localhost:<port>/v1/health/ready`, trả về mã `0` khi gặp `200`, `1` khi không khỏe mạnh hoặc lỗi kết nối, và `2` khi URL kiểm tra không phải loopback hoặc không hợp lệ.
 
 ## Kiểm tra
 
