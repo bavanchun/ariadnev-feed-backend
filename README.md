@@ -6,7 +6,7 @@ The backend runs a REST API and a gRPC ingestion host on .NET 10. Both use the P
 
 ## Set up
 
-Use the .NET SDK feature band in [global.json](global.json), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3, and the hook tools listed in the workspace rulebook. CI uses SDK 10.0.404.
+Use the exact .NET SDK version in [global.json](global.json) (roll-forward is disabled, and CI reads the same file), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3, and the hook tools listed in the workspace rulebook.
 
 Download and review the Aspire installer before running it. From the backend root:
 
@@ -46,6 +46,44 @@ k6 run load/smoke.js
 ```
 
 Aspire supplies the PostgreSQL, Valkey and RabbitMQ connection strings. The AppHost takes a PostgreSQL archive in `.local/backups/` and checks that `pg_restore` can read it before applying migrations. For a separately managed database, back it up and verify the archive first, then run the ingestion host with `--migrate` and the appropriate `ConnectionStrings__platform` setting.
+
+For container healthchecks without a shell or `curl`, both `AriadnevFeed.Api` and `AriadnevFeed.Ingestion` accept `--health-probe <url>` as the first argument. Before building the host or logging configuration, the probe sends one `GET` request with a 3-second timeout and exits `0` on `200 OK`, `1` on any other status or timeout, and `2` when the URL is not `http://localhost:<port>/...` or `http://127.0.0.1:<port>/...` with an explicit port.
+
+## Production configuration
+
+Containerized deployments configure proxy trust, internal listeners, and host filtering with the keys below (variable names only; supply secret values only at runtime):
+
+- **`Hosting:TrustedProxyNetworks`**: optional list of proxy CIDRs (for example, the reverse proxy or tunnel connector `/32` address). When non-empty, `UseForwardedHeaders` runs first in the API pipeline, trusting only `X-Forwarded-For` and `X-Forwarded-Proto` from those networks with `ForwardLimit` set to `1`. Invalid CIDR entries fail start-up; `X-Forwarded-Host` is never trusted.
+- **`GrpcListenAddress`**: IP address on which `AriadnevFeed.Ingestion` binds its gRPC listener (defaults to loopback; the HTTP health listener always remains on loopback). Invalid IP strings fail start-up.
+- **`AllowedHosts`**: standard ASP.NET Core host filter; include the public API hostname together with `localhost` so the readiness probe reaches `/v1/health/ready` while unknown `Host` headers receive `400`.
+- **`ManagementPort`** and **`ManagementHost`**: bind the API's internal management listener (where `/v1/health/ready` is served). Keep the management listener off public networks.
+- **`SecretsDirectory`**: optional environment variable / setting pointing to a key-per-file directory (filenames map `__` to `:`). When set on either host, the key-per-file source is appended last so secret files override earlier configuration sources; a missing directory fails start-up.
+- **`Identity:SigningCertificates`**, **`Identity:EncryptionCertificates`**, and **`Identity:DataProtectionCertificates`**: ordered lists of PKCS#12 entries (`Path` or `Pkcs12Base64`, plus `Password`). Entry `0` is the active current certificate (required outside `Development` and verified to be within its validity period at start-up), and optional entry `1` is the previous certificate for overlap during rotation. Legacy single-certificate `Identity:SigningCertificate` and `Identity:EncryptionCertificate` keys remain supported as entry `0` fallbacks. Data Protection encrypts new keys with `Identity:DataProtectionCertificates:0` and accepts all listed Data Protection certificates when unprotecting keys.
+- **Certificate rollover order**:
+  1. Add the new certificate as `previous` (`1`) alongside the current certificate (`0`) and deploy so every running host accepts both.
+  2. Swap the new certificate to `current` (`0`) while keeping the old certificate as `previous` (`1`).
+  3. Remove the old certificate only after the refresh-token lifetime (14 days) has passed for encryption, after the ID-token lifetime plus JWKS caching has passed for signing, and after Data Protection keys encrypted under the old certificate have expired/rotated.
+- **`RateLimits:*`**: fixed-window rate limiting enabled in `appsettings.json` (`Enabled: true`, `WindowSeconds: 60`, `MaxBuckets: 16384` with expired-first and lowest-hit bounded eviction) and disabled in `appsettings.Development.json` (`Enabled: false`). `/v1/health`, `/v1/alive`, and `/v1/health/ready` are exempt; client IP addresses come from trusted proxy headers when configured and normalize IPv6 addresses to `/64`. Exceeded limits return `429` with `Retry-After`, `RateLimit-Policy`, and `RateLimit` (`draft-ietf-httpapi-ratelimit-headers-12`) as RFC 9457 Problem Details on REST and navigation routes and as OAuth `temporarily_unavailable` JSON on client endpoints:
+  - **REST routes** (`RestPermitLimit`: `120` per `60` s): keyed by verified bearer token `sub`, or by client IP when anonymous or invalid.
+  - **Browser navigations** (`/v1/connect/authorize`, `/v1/connect/github/callback`, `/v1/connect/endsession`; `NavigationPermitLimit`: `20` per `60` s): keyed by client IP.
+  - **Client endpoints** (`/v1/connect/token`, `/v1/connect/revoke`, `/v1/connect/userinfo`): unauthenticated attempts and failed client or bearer authentications share a per-IP limit (`UnauthenticatedClientPermitLimit`: `30` per `60` s); authenticated confidential-client token/revocation calls use a per-`client_id` bucket (`AuthenticatedClientPermitLimit`: `600` per `60` s) and authenticated `userinfo` calls use a per-`sub` bucket (`UserInfoPermitLimit`: `120` per `60` s). **Re-measure when the BFF is live.**
+- **Challenge cache header**: `401` and `403` responses under `/v1` always carry `Cache-Control: no-store` without changing `Vary`.
+
+## Container images
+
+The repository ships a multi-stage [Dockerfile](Dockerfile) with two non-root targets (`api` and `ingestion`) built on digest-pinned Ubuntu Noble chiseled images:
+
+```bash
+docker build --target api -t ariadnev-feed-api:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+```
+
+- **Base image pins**: build and runtime stages pin exact MCR manifest-list digests (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` for build/publish and `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` for runtime). Update image pins by hand rather than automated dependency PRs: query the MCR OCI index digest with `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, update [Dockerfile](Dockerfile) (plus deploy manifests and the workspace dependency table), and verify locally.
+- **Runtime user and health probe**: both targets run as the non-root `$APP_UID` (`1654`) user with no `HEALTHCHECK` instruction in [Dockerfile](Dockerfile) (Compose defines per-service healthchecks). Both host binaries support `--health-probe http://localhost:<port>/v1/health/ready`, exiting `0` on `200`, `1` on unhealthy or connection failure, and `2` on non-loopback or invalid probe URLs.
+
+## Deploy
+
+Production and rehearsal deployments on the HP host run via Docker Compose with `ak`-managed secrets, verified pre-deploy PostgreSQL backups, atomic release symlink switches, user systemd supervision, and an explicit Cloudflare Tunnel kill switch; see [docs/runbooks/hosting-on-hp.md](docs/runbooks/hosting-on-hp.md) for host layout, safety rules, and lifecycle commands.
 
 ## Verify
 
@@ -192,7 +230,7 @@ NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.p
 
 | Standalone dependency | Version | Licence |
 |---|---|---|
-| .NET SDK | 10.0.404 in CI | MIT |
+| .NET SDK | 10.0.404, pinned in global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
 | dotnet-ef | 10.0.15 | MIT |
 | PostgreSQL with pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |

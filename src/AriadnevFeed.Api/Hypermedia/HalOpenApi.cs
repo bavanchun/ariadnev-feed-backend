@@ -135,7 +135,81 @@ internal static class HalOpenApi
             });
         }
 
+        ConfigureRateLimitResponses(operation, context.Document);
+
         return Task.CompletedTask;
+    }
+
+    private static void ConfigureRateLimitResponses(OpenApiOperation operation, OpenApiDocument? document)
+    {
+        operation.Responses ??= [];
+
+        if (operation.Responses.TryGetValue("200", out var okResponse) && okResponse is OpenApiResponse ok)
+        {
+            ok.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
+            AddRateLimitHeaders(ok.Headers);
+        }
+
+        if (operation.Responses.TryGetValue("304", out var notModifiedResponse) && notModifiedResponse is OpenApiResponse notModified)
+        {
+            notModified.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
+            AddRateLimitHeaders(notModified.Headers);
+        }
+
+        if (!operation.Responses.TryGetValue("429", out var tooManyResponse) || tooManyResponse is not OpenApiResponse tooMany)
+        {
+            tooMany = new OpenApiResponse
+            {
+                Description = "Too Many Requests",
+                Content = CreateProblemContent(document),
+            };
+            operation.Responses["429"] = tooMany;
+        }
+        else
+        {
+            tooMany.Description ??= "Too Many Requests";
+            tooMany.Content ??= new Dictionary<string, OpenApiMediaType>(StringComparer.Ordinal);
+            if (!tooMany.Content.ContainsKey(Problems.MediaType) && document is not null)
+            {
+                tooMany.Content[Problems.MediaType] = new OpenApiMediaType
+                {
+                    Schema = new OpenApiSchemaReference("ProblemDetails", document),
+                };
+            }
+        }
+
+        tooMany.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
+        AddRateLimitHeaders(tooMany.Headers);
+        tooMany.Headers["Retry-After"] = new OpenApiHeader
+        {
+            Description = "Seconds to wait before making a subsequent request.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.Integer, Format = "int32" },
+        };
+    }
+
+    private static Dictionary<string, OpenApiMediaType>? CreateProblemContent(OpenApiDocument? document) =>
+        document is null
+            ? null
+            : new Dictionary<string, OpenApiMediaType>(StringComparer.Ordinal)
+            {
+                [Problems.MediaType] = new OpenApiMediaType
+                {
+                    Schema = new OpenApiSchemaReference("ProblemDetails", document),
+                },
+            };
+
+    private static void AddRateLimitHeaders(IDictionary<string, IOpenApiHeader> headers)
+    {
+        headers["RateLimit-Policy"] = new OpenApiHeader
+        {
+            Description = "Structured Field advertising the active rate-limit policy quota and window.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        };
+        headers["RateLimit"] = new OpenApiHeader
+        {
+            Description = "Structured Field reporting remaining quota and seconds until window reset.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        };
     }
 
     private static void ConfigureCacheableResponses(OpenApiOperation operation)

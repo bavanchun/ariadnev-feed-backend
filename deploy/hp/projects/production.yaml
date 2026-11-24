@@ -1,0 +1,39 @@
+services:
+  api:
+    environment:
+      Hosting__TrustedProxyNetworks__0: "172.30.250.10/32"
+    networks:
+      edge:
+        ipv4_address: "172.30.250.20"
+
+  cloudflared:
+    networks:
+      edge:
+        ipv4_address: "172.30.250.10"
+
+  otel-lgtm:
+    ports:
+      - "127.0.0.1:13000:3000"
+
+networks:
+  edge:
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "172.30.250.0/24"
+  data:
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "172.30.251.0/24"
+  egress:
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "172.30.252.0/24"
+  ops:
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "172.30.253.0/24"

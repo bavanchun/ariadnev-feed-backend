@@ -77,12 +77,17 @@ else
     violation "job 'policy' must use bavanchun/ariadnev-feed/.github/workflows/policy.yml@<40-character SHA> (found '${uses}')"
 fi
 
+draft_gate="github.event_name != 'pull_request' || github.event.pull_request.draft == false"
+draft_gate_expr="\${{ ${draft_gate} }}"
+required_draft_gate="always() && (${draft_gate})"
+required_draft_gate_expr="\${{ ${required_draft_gate} }}"
+
 # The required job gathers every other job and fails unless all of them succeeded.
 if [ "$(yq '.jobs | has("required")' "$workflow")" = "true" ]; then
-  condition=$(yq '.jobs.required.if // ""' "$workflow")
+  condition=$(yq -r '.jobs.required.if // ""' "$workflow")
   case "$condition" in
-    "always()" | "\${{ always() }}") ;;
-    *) violation "job 'required' must have 'if: always()' (found '${condition}')" ;;
+    "always()" | "\${{ always() }}" | "$required_draft_gate" | "$required_draft_gate_expr") ;;
+    *) violation "job 'required' must have 'if: always()' or 'if: always() && (github.event_name != '\''pull_request'\'' || github.event.pull_request.draft == false)' (found '${condition}')" ;;
   esac
 
   # needs is a list, or a single job name written as a string
@@ -125,11 +130,15 @@ VALUE
   fi
 fi
 
-# No job other than required has a job-level condition.
-conditional=$(yq -r '.jobs | to_entries | .[] | select(.key != "required") | select(.value | has("if")) | .key' "$workflow")
-if [ -n "$conditional" ]; then
-  violation "job-level 'if' is only allowed on 'required' (found on: $(echo "$conditional" | paste -sd, -))"
-fi
+# No job other than required has a job-level condition, except the canonical draft-PR gate.
+while IFS= read -r job; do
+  [ -n "$job" ] || continue
+  job_if=$(yq -r ".jobs.\"${job}\".if // \"\"" "$workflow")
+  case "$job_if" in
+    "$draft_gate" | "$draft_gate_expr") ;;
+    *) violation "job-level 'if' on '${job}' must be the canonical draft-PR gate or absent (found '${job_if}')" ;;
+  esac
+done < <(yq -r '.jobs | to_entries | .[] | select(.key != "required") | select(.value | has("if")) | .key' "$workflow")
 
 if [ "$errors" -gt 0 ]; then
   exit 1

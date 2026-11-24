@@ -1,3 +1,4 @@
+using System.Net;
 using AriadnevFeed.Infrastructure.Feed;
 using AriadnevFeed.Infrastructure.Ingestion;
 using AriadnevFeed.Infrastructure.Platform;
@@ -27,14 +28,15 @@ public static class IngestionHost
 
         builder.WebHost.ConfigureKestrel(options =>
         {
+            var grpcListenAddress = ResolveGrpcListenAddress(builder.Configuration);
             var grpcPort = builder.Configuration.GetValue<int?>("GrpcPort");
             if (grpcPort is { } port)
             {
-                options.Listen(System.Net.IPAddress.Loopback, port, endpoint => endpoint.Protocols = HttpProtocols.Http2);
+                options.Listen(grpcListenAddress, port, endpoint => endpoint.Protocols = HttpProtocols.Http2);
                 var httpPort = builder.Configuration.GetValue<int?>("HealthPort");
                 if (httpPort is { } healthPort)
                 {
-                    options.Listen(System.Net.IPAddress.Loopback, healthPort, endpoint => endpoint.Protocols = HttpProtocols.Http1);
+                    options.Listen(IPAddress.Loopback, healthPort, endpoint => endpoint.Protocols = HttpProtocols.Http1);
                 }
             }
             else
@@ -43,6 +45,8 @@ public static class IngestionHost
             }
         });
         configure?.Invoke(builder);
+        builder.AddSecretsDirectory();
+        _ = ResolveGrpcListenAddress(builder.Configuration);
         var app = builder.Build();
         app.MapHealthEndpoints();
         if (app.Configuration.GetValue<int?>("HealthPort") is { } healthPort)
@@ -53,5 +57,24 @@ public static class IngestionHost
         app.MapGrpcHealthChecksService();
         app.MapGrpcService<StatusService>();
         return app;
+    }
+
+    internal static IPAddress ResolveGrpcListenAddress(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        var rawAddress = configuration["GrpcListenAddress"];
+        if (string.IsNullOrWhiteSpace(rawAddress))
+        {
+            return IPAddress.Loopback;
+        }
+
+        if (!IPAddress.TryParse(rawAddress.Trim(), out var parsed))
+        {
+            throw new InvalidOperationException(
+                $"Invalid IP address '{rawAddress}' in configuration key 'GrpcListenAddress'.");
+        }
+
+        return parsed;
     }
 }

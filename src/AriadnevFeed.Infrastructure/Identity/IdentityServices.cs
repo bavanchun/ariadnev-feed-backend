@@ -11,7 +11,9 @@ public static class IdentityServices
 {
     public const string DataProtectionApplicationName = "AriadnevFeed";
 
-    public static IServiceCollection AddIdentityModule(this IServiceCollection services)
+    public static IServiceCollection AddIdentityModule(
+        this IServiceCollection services,
+        Action<IDataProtectionBuilder>? configureDataProtection = null)
     {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -22,9 +24,10 @@ public static class IdentityServices
             })
             .AddEntityFrameworkStores<IdentityDbContext>();
 
-        services.AddDataProtection()
+        var dataProtection = services.AddDataProtection()
             .SetApplicationName(DataProtectionApplicationName)
             .PersistKeysToDbContext<IdentityDbContext>();
+        configureDataProtection?.Invoke(dataProtection);
 
         services.AddScoped<IUserAccounts, UserAccounts>();
         services.AddScoped<ICommandValidator<LinkGitHubAccount>, LinkGitHubAccountValidator>();

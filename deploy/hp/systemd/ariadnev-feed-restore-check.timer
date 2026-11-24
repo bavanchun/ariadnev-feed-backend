@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly AriadnevFeed PostgreSQL restore verification timer
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00 Asia/Saigon
+Persistent=true
+
+[Install]
+WantedBy=timers.target

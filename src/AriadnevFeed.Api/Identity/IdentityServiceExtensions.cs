@@ -1,12 +1,16 @@
+using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using AriadnevFeed.Api.Hosting;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Application;
 using AriadnevFeed.Application.Identity;
 using AriadnevFeed.Infrastructure.Identity;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
@@ -36,7 +40,21 @@ internal static class IdentityServiceExtensions
             return services;
         }
 
-        services.AddIdentityModule();
+        var dataProtectionCertificates = CreateDataProtectionCertificateStore(configuration, environment);
+        if (dataProtectionCertificates is not null)
+        {
+            services.AddSingleton(dataProtectionCertificates);
+            services.AddIdentityModule(dataProtection =>
+            {
+                dataProtection.ProtectKeysWithCertificate(dataProtectionCertificates.PrimaryCertificate);
+                dataProtection.UnprotectKeysWithAnyCertificate(dataProtectionCertificates.Certificates);
+            });
+        }
+        else
+        {
+            services.AddIdentityModule();
+        }
+
         ConfigureOpenIddict(services, environment);
         services.AddHostedService<IdentityStartupGuard>();
         services.AddHostedService<OpenIddictClientSeeder>();
@@ -47,13 +65,29 @@ internal static class IdentityServiceExtensions
     internal static bool IsOpenApiDocumentGeneration() =>
         string.Equals(Assembly.GetEntryAssembly()?.GetName().Name, "GetDocument.Insider", StringComparison.Ordinal);
 
-    private static void ValidateStartupGuard(IdentityOptions options, IHostEnvironment environment)
+    private static void ValidateStartupGuard(
+        IdentityOptions options,
+        IHostEnvironment environment,
+        KeyManagementOptions keyManagementOptions)
     {
         if (environment.IsDevelopment())
         {
             return;
         }
 
+        ValidateDevelopmentOnlySettingsRemoved(options);
+        ValidateIssuer(options.Issuer);
+        ValidateAllCertificates(options, keyManagementOptions);
+
+        if (string.IsNullOrWhiteSpace(options.Clients.Web.ClientSecret))
+        {
+            throw new InvalidOperationException(
+                "Setting Identity:Clients:Web:ClientSecret is required outside the Development environment.");
+        }
+    }
+
+    private static void ValidateDevelopmentOnlySettingsRemoved(IdentityOptions options)
+    {
         if (!string.IsNullOrWhiteSpace(options.GitHub.AuthorizationEndpoint))
         {
             throw new InvalidOperationException(
@@ -89,15 +123,34 @@ internal static class IdentityServiceExtensions
             throw new InvalidOperationException(
                 "Setting Identity:RefreshTokenReuseLeeway is only allowed in the Development environment.");
         }
+    }
 
-        ValidateIssuer(options.Issuer);
-        ValidateCertificateConfig(options.SigningCertificate, "Identity:SigningCertificate:Path");
-        ValidateCertificateConfig(options.EncryptionCertificate, "Identity:EncryptionCertificate:Path");
+    private static void ValidateAllCertificates(IdentityOptions options, KeyManagementOptions keyManagementOptions)
+    {
+        var nowUtc = DateTimeOffset.UtcNow;
+        ValidateCertificateGroup(
+            options.SigningCertificates,
+            options.SigningCertificate,
+            "Identity:SigningCertificates",
+            "Identity:SigningCertificate",
+            nowUtc);
+        ValidateCertificateGroup(
+            options.EncryptionCertificates,
+            options.EncryptionCertificate,
+            "Identity:EncryptionCertificates",
+            "Identity:EncryptionCertificate",
+            nowUtc);
+        ValidateCertificateGroup(
+            options.DataProtectionCertificates,
+            legacyEntry: null,
+            "Identity:DataProtectionCertificates",
+            legacyKey: null,
+            nowUtc);
 
-        if (string.IsNullOrWhiteSpace(options.Clients.Web.ClientSecret))
+        if (keyManagementOptions.XmlEncryptor is null)
         {
             throw new InvalidOperationException(
-                "Setting Identity:Clients:Web:ClientSecret is required outside the Development environment.");
+                "Data Protection key encryption requires Identity:DataProtectionCertificates:0 outside the Development environment.");
         }
     }
 
@@ -116,11 +169,216 @@ internal static class IdentityServiceExtensions
         }
     }
 
-    private static void ValidateCertificateConfig(IdentityOptions.CertificateOptions certificate, string settingName)
+    private static void ValidateCertificateGroup(
+        IList<IdentityOptions.CertificateOptions> entries,
+        IdentityOptions.CertificateOptions? legacyEntry,
+        string listKey,
+        string? legacyKey,
+        DateTimeOffset nowUtc)
     {
-        if (string.IsNullOrWhiteSpace(certificate.Path))
+        var resolved = ResolveCertificateEntries(entries, legacyEntry, listKey, legacyKey);
+        if (resolved.Count == 0)
         {
-            throw new InvalidOperationException($"Setting {settingName} is required outside the Development environment.");
+            throw new InvalidOperationException(
+                $"Setting {listKey}:0 is required outside the Development environment.");
+        }
+
+        for (var i = 0; i < resolved.Count; i++)
+        {
+            var (entry, entryKey) = resolved[i];
+            using var certificate = LoadCertificate(entry, entryKey);
+            if (i == 0)
+            {
+                EnsureWithinValidityPeriod(certificate, nowUtc, entryKey);
+            }
+        }
+    }
+
+    private static List<(IdentityOptions.CertificateOptions Entry, string SettingKey)> ResolveCertificateEntries(
+        IList<IdentityOptions.CertificateOptions> entries,
+        IdentityOptions.CertificateOptions? legacyEntry,
+        string listKey,
+        string? legacyKey)
+    {
+        if (entries.Count > 0)
+        {
+            var resolved = new List<(IdentityOptions.CertificateOptions, string)>(entries.Count);
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                var entryKey = string.Create(CultureInfo.InvariantCulture, $"{listKey}:{i}");
+                if (i == 0 && entry.IsEmpty)
+                {
+                    throw new InvalidOperationException(
+                        $"Setting {entryKey} is required outside the Development environment.");
+                }
+
+                if (i > 0 && entry.IsEmpty)
+                {
+                    continue;
+                }
+
+                resolved.Add((entry, entryKey));
+            }
+
+            return resolved;
+        }
+
+        if (legacyEntry is not null && !legacyEntry.IsEmpty)
+        {
+            return [(legacyEntry, legacyKey ?? listKey)];
+        }
+
+        return [];
+    }
+
+    private static X509Certificate2 LoadCertificate(IdentityOptions.CertificateOptions entry, string settingKey)
+    {
+        var hasPath = !string.IsNullOrWhiteSpace(entry.Path);
+        var hasBase64 = !string.IsNullOrWhiteSpace(entry.Pkcs12Base64);
+        if (hasPath && hasBase64)
+        {
+            throw new InvalidOperationException(
+                $"Setting '{settingKey}' cannot specify both Path and Pkcs12Base64.");
+        }
+
+        if (!hasPath && !hasBase64)
+        {
+            throw new InvalidOperationException(
+                $"Setting '{settingKey}' must specify either Path or Pkcs12Base64.");
+        }
+
+        var certificate = hasBase64
+            ? LoadCertificateFromBase64(entry.Pkcs12Base64!, entry.Password, settingKey)
+            : LoadCertificateFromFile(entry.Path!, entry.Password, settingKey);
+
+        if (!certificate.HasPrivateKey)
+        {
+            certificate.Dispose();
+            throw new InvalidOperationException(
+                $"Certificate configured at '{settingKey}' does not include a private key.");
+        }
+
+        return certificate;
+    }
+
+    private static X509Certificate2 LoadCertificateFromBase64(string pkcs12Base64, string? password, string settingKey)
+    {
+        var trimmed = pkcs12Base64.Trim();
+        var buffer = new byte[trimmed.Length];
+        if (!Convert.TryFromBase64String(trimmed, buffer, out var bytesWritten))
+        {
+            throw new InvalidOperationException(
+                $"Failed to load PKCS#12 certificate configured at '{settingKey}': invalid base64 data.");
+        }
+
+        try
+        {
+            return X509CertificateLoader.LoadPkcs12(
+                buffer.AsSpan(0, bytesWritten),
+                password,
+                X509KeyStorageFlags.EphemeralKeySet);
+        }
+        catch (CryptographicException ex)
+        {
+            throw new InvalidOperationException(
+                $"Failed to load PKCS#12 certificate configured at '{settingKey}'.",
+                ex);
+        }
+    }
+
+    private static X509Certificate2 LoadCertificateFromFile(string path, string? password, string settingKey)
+    {
+        var fullPath = Path.GetFullPath(path.Trim());
+        if (!File.Exists(fullPath))
+        {
+            throw new InvalidOperationException(
+                $"Certificate file configured at '{settingKey}' was not found.");
+        }
+
+        try
+        {
+            return X509CertificateLoader.LoadPkcs12FromFile(
+                fullPath,
+                password,
+                X509KeyStorageFlags.EphemeralKeySet);
+        }
+        catch (CryptographicException ex)
+        {
+            throw new InvalidOperationException(
+                $"Failed to load PKCS#12 certificate configured at '{settingKey}'.",
+                ex);
+        }
+        catch (IOException ex)
+        {
+            throw new InvalidOperationException(
+                $"Failed to read PKCS#12 certificate file configured at '{settingKey}'.",
+                ex);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new InvalidOperationException(
+                $"Access denied reading PKCS#12 certificate file configured at '{settingKey}'.",
+                ex);
+        }
+    }
+
+    private static void EnsureWithinValidityPeriod(X509Certificate2 certificate, DateTimeOffset nowUtc, string settingKey)
+    {
+        var notBefore = new DateTimeOffset(certificate.NotBefore.ToUniversalTime(), TimeSpan.Zero);
+        var notAfter = new DateTimeOffset(certificate.NotAfter.ToUniversalTime(), TimeSpan.Zero);
+        if (nowUtc < notBefore || nowUtc > notAfter)
+        {
+            throw new InvalidOperationException(
+                $"Current certificate configured at '{settingKey}' is outside its validity period.");
+        }
+    }
+
+    private static DataProtectionCertificateStore? CreateDataProtectionCertificateStore(
+        IConfiguration configuration,
+        IHostEnvironment environment)
+    {
+        if (environment.IsDevelopment())
+        {
+            return null;
+        }
+
+        var options = new IdentityOptions();
+        configuration.GetSection(IdentityOptions.SectionName).Bind(options);
+        if (options.DataProtectionCertificates.Count == 0)
+        {
+            return null;
+        }
+
+        var loaded = new List<X509Certificate2>(options.DataProtectionCertificates.Count);
+        try
+        {
+            var resolved = ResolveCertificateEntries(
+                options.DataProtectionCertificates,
+                legacyEntry: null,
+                "Identity:DataProtectionCertificates",
+                legacyKey: null);
+            if (resolved.Count == 0)
+            {
+                return null;
+            }
+
+            foreach (var (entry, entryKey) in resolved)
+            {
+                loaded.Add(LoadCertificate(entry, entryKey));
+            }
+
+            return new DataProtectionCertificateStore([.. loaded]);
+        }
+        catch (InvalidOperationException)
+        {
+            // Defer reporting missing or invalid Data Protection certificates to IdentityStartupGuard so startup validation order stays consistent.
+            foreach (var cert in loaded)
+            {
+                cert.Dispose();
+            }
+
+            return null;
         }
     }
 
@@ -262,6 +520,8 @@ internal static class IdentityServiceExtensions
 
     private static void ConfigureServerEventHandlers(OpenIddictServerBuilder server)
     {
+        server.ConfigureOAuthRateLimiting();
+
         server.AddEventHandler<OpenIddictServerEvents.HandleUserInfoRequestContext>(builder =>
             builder.UseScopedHandler<UserInfoClaimHandler>()
                 .SetOrder(OpenIddictServerHandlers.UserInfo.AttachClaims.Descriptor.Order - 1));
@@ -408,20 +668,30 @@ internal static class IdentityServiceExtensions
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(identity.EncryptionCertificate.Path) ||
-            string.IsNullOrWhiteSpace(identity.SigningCertificate.Path))
+        var encryptionEntries = ResolveCertificateEntries(
+            identity.EncryptionCertificates,
+            identity.EncryptionCertificate,
+            "Identity:EncryptionCertificates",
+            "Identity:EncryptionCertificate");
+        var signingEntries = ResolveCertificateEntries(
+            identity.SigningCertificates,
+            identity.SigningCertificate,
+            "Identity:SigningCertificates",
+            "Identity:SigningCertificate");
+        if (encryptionEntries.Count == 0 || signingEntries.Count == 0)
         {
             return;
         }
 
-        var encryption = X509CertificateLoader.LoadPkcs12FromFile(
-            identity.EncryptionCertificate.Path,
-            identity.EncryptionCertificate.Password);
-        var signing = X509CertificateLoader.LoadPkcs12FromFile(
-            identity.SigningCertificate.Path,
-            identity.SigningCertificate.Password);
-        encryptionCredentials.Add(new X509EncryptingCredentials(encryption));
-        signingCredentials.Add(new X509SigningCredentials(signing));
+        foreach (var (entry, entryKey) in encryptionEntries)
+        {
+            encryptionCredentials.Add(new X509EncryptingCredentials(LoadCertificate(entry, entryKey)));
+        }
+
+        foreach (var (entry, entryKey) in signingEntries)
+        {
+            signingCredentials.Add(new X509SigningCredentials(LoadCertificate(entry, entryKey)));
+        }
     }
 
     private static X509Certificate2 CreateDevelopmentCertificate(string subjectName, X509KeyUsageFlags usage)
@@ -434,17 +704,35 @@ internal static class IdentityServiceExtensions
         return X509Certificate2.CreateFromPem(generated.ExportCertificatePem(), rsa.ExportRSAPrivateKeyPem());
     }
 
+    private sealed class DataProtectionCertificateStore(X509Certificate2[] certificates) : IDisposable
+    {
+        public X509Certificate2 PrimaryCertificate => certificates[0];
+
+        public X509Certificate2[] Certificates => certificates;
+
+        public void Dispose()
+        {
+            foreach (var certificate in certificates)
+            {
+                certificate.Dispose();
+            }
+        }
+    }
+
     private sealed class IdentityStartupGuard(
         IOptions<IdentityOptions> options,
         IHostEnvironment environment,
-        IOptionsMonitor<OpenIddictServerOptions> serverOptions) : IHostedService
+        IOptions<KeyManagementOptions> keyManagementOptions,
+        IOptionsMonitor<OpenIddictServerOptions> serverOptions,
+        IOptionsMonitor<OpenIddictClientOptions> clientOptions) : IHostedService
     {
         public Task StartAsync(CancellationToken cancellationToken)
         {
-            ValidateStartupGuard(options.Value, environment);
+            ValidateStartupGuard(options.Value, environment, keyManagementOptions.Value);
             if (!environment.IsDevelopment())
             {
                 _ = serverOptions.CurrentValue;
+                _ = clientOptions.CurrentValue;
             }
 
             return Task.CompletedTask;

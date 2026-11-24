@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 65579b0aca4987c093b9083db266ef3997d7ee1feeb466ce9b063ad6ab056000
+source_sha256: f7bdc95286b93b40a01791e31e6f8f313be7327a8994e3e05601dedc46fbe9b0
 ---
 
 # Backend AriadnevFeed
@@ -11,7 +11,7 @@ Backend chạy API REST và dịch vụ gRPC thu thập trên .NET 10. Cả hai 
 
 ## Cài đặt
 
-Dùng dải SDK .NET trong [global.json](../../../global.json), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3 và công cụ hook được ghi trong bộ luật workspace. CI dùng SDK 10.0.404.
+Dùng đúng phiên bản SDK .NET ghi trong [global.json](../../../global.json) (roll-forward bị tắt, và CI đọc cùng tệp này), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3 và công cụ hook được ghi trong bộ luật workspace.
 
 Tải và đọc script cài Aspire trước khi chạy. Từ thư mục gốc backend:
 
@@ -51,6 +51,44 @@ k6 run load/smoke.js
 ```
 
 Aspire cấp chuỗi kết nối PostgreSQL, Valkey và RabbitMQ. AppHost tạo bản sao lưu PostgreSQL trong `.local/backups/` và kiểm tra `pg_restore` đọc được bản sao lưu trước khi chạy migration. Với cơ sở dữ liệu quản lý riêng, sao lưu và kiểm tra trước rồi chạy dịch vụ thu thập với `--migrate` và cấu hình `ConnectionStrings__platform` phù hợp.
+
+Để phục vụ kiểm tra sức khỏe trong container không có shell hoặc `curl`, cả `AriadnevFeed.Api` lẫn `AriadnevFeed.Ingestion` đều nhận `--health-probe <url>` làm tham số đầu tiên. Trước khi dựng host hoặc ghi log cấu hình, probe gửi một yêu cầu `GET` với thời gian chờ 3 giây và thoát với mã `0` khi nhận `200 OK`, `1` khi gặp trạng thái khác hoặc hết thời gian chờ, và `2` nếu URL không có dạng `http://localhost:<port>/...` hoặc `http://127.0.0.1:<port>/...` kèm cổng tường minh.
+
+## Cấu hình production
+
+Khi triển khai bằng container, các khóa cấu hình dưới đây kiểm soát việc tin cậy proxy, listener nội bộ và lọc `Host` (chỉ liệt kê tên khóa; chỉ nạp giá trị bí mật khi chạy):
+
+- **`Hosting:TrustedProxyNetworks`**: danh sách tùy chọn các dải mạng CIDR của proxy tin cậy (ví dụ địa chỉ `/32` của reverse proxy hoặc tunnel connector). Khi có giá trị, API bật `UseForwardedHeaders` ở đầu pipeline, chỉ nhận `X-Forwarded-For` và `X-Forwarded-Proto` từ các mạng đó với `ForwardLimit` bằng `1`. Giá trị CIDR không hợp lệ sẽ làm dịch vụ dừng ngay khi khởi động; `X-Forwarded-Host` không bao giờ được tin cậy.
+- **`GrpcListenAddress`**: địa chỉ IP mà `AriadnevFeed.Ingestion` lắng nghe cho gRPC (mặc định là loopback; listener health HTTP luôn giữ trên loopback). Chuỗi IP không hợp lệ sẽ làm dịch vụ dừng khi khởi động.
+- **`AllowedHosts`**: bộ lọc `Host` chuẩn của ASP.NET Core; cần bao gồm tên miền công khai của API cùng với `localhost` để probe sẵn sàng truy cập được `/v1/health/ready`, trong khi các header `Host` lạ nhận mã `400`.
+- **`ManagementPort`** và **`ManagementHost`**: gắn listener quản trị nội bộ của API (nơi phục vụ `/v1/health/ready`). Luôn giữ listener quản trị tách khỏi mạng công khai.
+- **`SecretsDirectory`**: biến môi trường / cấu hình tùy chọn trỏ tới thư mục key-per-file (tên tệp ánh xạ `__` thành `:`). Khi được đặt trên bất kỳ host nào, nguồn key-per-file được thêm ở cuối chuỗi cấu hình để tệp secret ghi đè các nguồn trước đó; thư mục không tồn tại sẽ làm dịch vụ dừng khi khởi động.
+- **`Identity:SigningCertificates`**, **`Identity:EncryptionCertificates`** và **`Identity:DataProtectionCertificates`**: danh sách có thứ tự các mục chứng chỉ PKCS#12 (`Path` hoặc `Pkcs12Base64`, kèm `Password`). Mục `0` là chứng chỉ hiện hành (`current`, bắt buộc ngoài môi trường `Development` và được kiểm tra còn hạn sử dụng khi khởi động), và mục tùy chọn `1` là chứng chỉ trước đó (`previous`) để gối đầu khi xoay vòng. Các khóa đơn lẻ cũ `Identity:SigningCertificate` và `Identity:EncryptionCertificate` vẫn được hỗ trợ làm dự phòng cho mục `0`. Data Protection mã hóa khóa mới bằng `Identity:DataProtectionCertificates:0` và chấp nhận mọi chứng chỉ Data Protection được liệt kê khi giải mã khóa cũ.
+- **Thứ tự xoay chứng chỉ**:
+  1. Thêm chứng chỉ mới vào vị trí `previous` (`1`) cùng với chứng chỉ hiện hành (`0`) rồi triển khai để mọi host đang chạy cùng chấp nhận cả hai.
+  2. Hoán đổi chứng chỉ mới sang vị trí `current` (`0`) và giữ chứng chỉ cũ ở `previous` (`1`).
+  3. Gỡ bỏ chứng chỉ cũ chỉ sau khi hết thời hạn refresh token (14 ngày) đối với chứng chỉ mã hóa, sau khi hết thời hạn ID token cộng thêm thời gian cache JWKS đối với chứng chỉ ký, và sau khi các khóa Data Protection mã hóa bằng chứng chỉ cũ đã hết hạn/xoay vòng.
+- **`RateLimits:*`**: giới hạn tốc độ yêu cầu theo cửa sổ cố định, bật trong `appsettings.json` (`Enabled: true`, `WindowSeconds: 60`, `MaxBuckets: 16384` với thu hồi ưu tiên bucket hết hạn trước rồi đến bucket ít lượt truy cập nhất) và tắt trong `appsettings.Development.json` (`Enabled: false`). Các đường dẫn `/v1/health`, `/v1/alive` và `/v1/health/ready` được miễn trừ; địa chỉ IP client lấy từ header proxy tin cậy khi được cấu hình và chuẩn hóa địa chỉ IPv6 về tiền tố `/64`. Khi vượt ngưỡng, API trả về mã `429` kèm `Retry-After`, `RateLimit-Policy` và `RateLimit` (`draft-ietf-httpapi-ratelimit-headers-12`) dưới dạng RFC 9457 Problem Details cho các tuyến REST và điều hướng trình duyệt, và dưới dạng JSON OAuth `temporarily_unavailable` cho các endpoint client:
+  - **Các tuyến REST** (`RestPermitLimit`: `120` mỗi `60` giây): phân tách khóa theo `sub` của bearer token hợp lệ, hoặc theo IP client nếu ẩn danh hay token không hợp lệ.
+  - **Điều hướng trình duyệt** (`/v1/connect/authorize`, `/v1/connect/github/callback`, `/v1/connect/endsession`; `NavigationPermitLimit`: `20` mỗi `60` giây): phân tách khóa theo IP client.
+  - **Các endpoint client** (`/v1/connect/token`, `/v1/connect/revoke`, `/v1/connect/userinfo`): các yêu cầu chưa xác thực và xác thực client hoặc bearer thất bại dùng chung giới hạn theo IP (`UnauthenticatedClientPermitLimit`: `30` mỗi `60` giây); sau khi OpenIddict xác thực thành công, các yêu cầu token/revocation dùng bucket theo `client_id` (`AuthenticatedClientPermitLimit`: `600` mỗi `60` giây) và `userinfo` dùng bucket theo `sub` (`UserInfoPermitLimit`: `120` mỗi `60` giây). **Đo đạc lại khi BFF đi vào hoạt động.**
+- **Header cache cho phản hồi thử thách**: các phản hồi `401` và `403` dưới `/v1` luôn mang `Cache-Control: no-store` mà không thay đổi `Vary`.
+
+## Ảnh container
+
+Kho mã nguồn đi kèm [Dockerfile](../../../Dockerfile) đa tầng với hai target không chạy bằng root (`api` và `ingestion`), xây dựng trên các ảnh nền Ubuntu Noble chiseled được ghim bằng digest:
+
+```bash
+docker build --target api -t ariadnev-feed-api:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+```
+
+- **Ghim digest ảnh nền**: các tầng build và runtime ghim chính xác digest danh sách manifest MCR (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` để build/publish và `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` để chạy). Cập nhật các mã ghim này thủ công thay vì PR tự động: truy vấn digest chỉ mục OCI của MCR bằng `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, cập nhật [Dockerfile](../../../Dockerfile) (cùng manifest triển khai và bảng phụ thuộc của workspace), rồi kiểm chứng ở máy local.
+- **Người dùng chạy và probe kiểm tra sức khỏe**: cả hai target chạy bằng người dùng không có quyền root `$APP_UID` (`1654`) và không khai báo chỉ thị `HEALTHCHECK` trong [Dockerfile](../../../Dockerfile) (Compose sẽ định nghĩa healthcheck riêng cho từng dịch vụ). Cả hai tệp thực thi đều hỗ trợ `--health-probe http://localhost:<port>/v1/health/ready`, trả về mã `0` khi gặp `200`, `1` khi không khỏe mạnh hoặc lỗi kết nối, và `2` khi URL kiểm tra không phải loopback hoặc không hợp lệ.
+
+## Triển khai
+
+Triển khai môi trường production và diễn tập trên máy chủ HP chạy qua Docker Compose với bí mật quản lý bằng `ak`, bản sao lưu PostgreSQL được kiểm chứng trước khi triển khai, chuyển đổi symlink bản phát hành nguyên tử, giám sát bằng systemd user unit và công tắc ngắt Cloudflare Tunnel tường minh; xem [tài liệu vận hành trên máy chủ HP](../runbooks/hosting-on-hp.md) để biết cấu trúc trên máy, quy tắc an toàn và các lệnh vòng đời.
 
 ## Kiểm tra
 
@@ -197,7 +235,7 @@ Phiên bản NuGet nằm trong [Directory.Packages.props](../../../Directory.Pac
 
 | Phụ thuộc chạy độc lập | Phiên bản | Giấy phép |
 |---|---|---|
-| .NET SDK | 10.0.404 trên CI | MIT |
+| .NET SDK | 10.0.404, ghim trong global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
 | dotnet-ef | 10.0.15 | MIT |
 | PostgreSQL kèm pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |

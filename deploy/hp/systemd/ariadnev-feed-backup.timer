@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly AriadnevFeed PostgreSQL backup timer
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Saigon
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
