@@ -1,4 +1,5 @@
 using AriadnevFeed.Api.Feed;
+using AriadnevFeed.Api.Hosting;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Api.Identity;
 using AriadnevFeed.Contracts.Ingestion.V1;
@@ -6,6 +7,11 @@ using AriadnevFeed.Infrastructure.Feed;
 using AriadnevFeed.Infrastructure.Platform;
 using AriadnevFeed.ServiceDefaults;
 using Scalar.AspNetCore;
+
+if (args.Length > 0 && string.Equals(args[0], "--health-probe", StringComparison.Ordinal))
+{
+    return await HealthProbe.RunAsync(args).ConfigureAwait(false);
+}
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
@@ -67,6 +73,7 @@ if (managementPort is > 0 and <= 65535)
     }
 }
 
+app.UseConfiguredForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseAuthentication();
@@ -96,3 +103,4 @@ versions.MapFeedEndpoints();
 versions.MapCurrentUserEndpoint();
 
 await app.RunAsync().ConfigureAwait(false);
+return 0;

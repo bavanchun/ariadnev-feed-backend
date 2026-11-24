@@ -47,6 +47,17 @@ k6 run load/smoke.js
 
 Aspire supplies the PostgreSQL, Valkey and RabbitMQ connection strings. The AppHost takes a PostgreSQL archive in `.local/backups/` and checks that `pg_restore` can read it before applying migrations. For a separately managed database, back it up and verify the archive first, then run the ingestion host with `--migrate` and the appropriate `ConnectionStrings__platform` setting.
 
+For container healthchecks without a shell or `curl`, both `AriadnevFeed.Api` and `AriadnevFeed.Ingestion` accept `--health-probe <url>` as the first argument. Before building the host or logging configuration, the probe sends one `GET` request with a 3-second timeout and exits `0` on `200 OK`, `1` on any other status or timeout, and `2` when the URL is not `http://localhost:<port>/...` or `http://127.0.0.1:<port>/...` with an explicit port.
+
+## Production configuration
+
+Containerized deployments configure proxy trust, internal listeners, and host filtering with the keys below (variable names only; supply secret values only at runtime):
+
+- **`Hosting:TrustedProxyNetworks`**: optional list of proxy CIDRs (for example, the reverse proxy or tunnel connector `/32` address). When non-empty, `UseForwardedHeaders` runs first in the API pipeline, trusting only `X-Forwarded-For` and `X-Forwarded-Proto` from those networks with `ForwardLimit` set to `1`. Invalid CIDR entries fail start-up; `X-Forwarded-Host` is never trusted.
+- **`GrpcListenAddress`**: IP address on which `AriadnevFeed.Ingestion` binds its gRPC listener (defaults to loopback; the HTTP health listener always remains on loopback). Invalid IP strings fail start-up.
+- **`AllowedHosts`**: standard ASP.NET Core host filter; include the public API hostname together with `localhost` so the readiness probe reaches `/v1/health/ready` while unknown `Host` headers receive `400`.
+- **`ManagementPort`** and **`ManagementHost`**: bind the API's internal management listener (where `/v1/health/ready` is served). Keep the management listener off public networks.
+
 ## Verify
 
 ```bash
