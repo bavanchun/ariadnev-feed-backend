@@ -69,6 +69,18 @@ Containerized deployments configure proxy trust, internal listeners, and host fi
   - **Client endpoints** (`/v1/connect/token`, `/v1/connect/revoke`, `/v1/connect/userinfo`): unauthenticated attempts and failed client or bearer authentications share a per-IP limit (`UnauthenticatedClientPermitLimit`: `30` per `60` s); authenticated confidential-client token/revocation calls use a per-`client_id` bucket (`AuthenticatedClientPermitLimit`: `600` per `60` s) and authenticated `userinfo` calls use a per-`sub` bucket (`UserInfoPermitLimit`: `120` per `60` s). **Re-measure when the BFF is live.**
 - **Challenge cache header**: `401` and `403` responses under `/v1` always carry `Cache-Control: no-store` without changing `Vary`.
 
+## Container images
+
+The repository ships a multi-stage [Dockerfile](Dockerfile) with two non-root targets (`api` and `ingestion`) built on digest-pinned Ubuntu Noble chiseled images:
+
+```bash
+docker build --target api -t ariadnev-feed-api:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
+```
+
+- **Base image pins**: build and runtime stages pin exact MCR manifest-list digests (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` for build/publish and `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` for runtime). Update image pins by hand rather than automated dependency PRs: query the MCR OCI index digest with `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, update [Dockerfile](Dockerfile) (plus deploy manifests and the workspace dependency table), and verify locally.
+- **Runtime user and health probe**: both targets run as the non-root `$APP_UID` (`1654`) user with no `HEALTHCHECK` instruction in [Dockerfile](Dockerfile) (Compose defines per-service healthchecks). Both host binaries support `--health-probe http://localhost:<port>/v1/health/ready`, exiting `0` on `200`, `1` on unhealthy or connection failure, and `2` on non-loopback or invalid probe URLs.
+
 ## Verify
 
 ```bash

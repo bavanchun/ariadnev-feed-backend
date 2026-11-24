@@ -129,9 +129,65 @@ jobs:
       - run: bash tools/check-packages.sh
       - run: bash tools/check-licences.sh
 
+  images:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: [self-hosted, ariadnev]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build api and ingestion container images
+        env:
+          REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build --target api -t ariadnev-feed-api:ci --build-arg "REVISION=${REVISION}" --build-arg "VERSION=ci" .
+          docker build --target ingestion -t ariadnev-feed-ingestion:ci --build-arg "REVISION=${REVISION}" --build-arg "VERSION=ci" .
+      - name: Verify non-root user, health probe, and clean image filesystem
+        run: |
+          set -euo pipefail
+          listing=$(mktemp)
+          cid=''
+          cleanup() {
+            rm -f -- "$listing"
+            if [ -n "$cid" ]; then
+              docker rm -f "$cid" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          for image in ariadnev-feed-api:ci ariadnev-feed-ingestion:ci; do
+            user=$(docker inspect -f '{{.Config.User}}' "$image")
+            echo "$image user: $user"
+            if [ -z "$user" ] || [ "$user" = "0" ] || [ "$user" = "root" ] || [[ "$user" == 0:* ]] || [[ "$user" == root:* ]]; then
+              echo "::error::Image $image runs as root (user='$user')"
+              exit 1
+            fi
+
+            set +e
+            docker run --rm "$image" --health-probe http://192.0.2.1/
+            probe_rc=$?
+            set -e
+            if [ "$probe_rc" -ne 2 ]; then
+              echo "::error::Expected health probe refusal exit code 2 for $image, got $probe_rc"
+              exit 1
+            fi
+
+            cid=$(docker create "$image")
+            docker export "$cid" | tar -tf - > "$listing"
+            if grep -Ei '(^|/)\.env(\.|$)|\.pfx$|\.p12$|\.key$|^app/.*\.pem$|AppHost|Tests\.dll$' "$listing"; then
+              echo "::error::Found key, dotenv, AppHost, or test artifact in $image filesystem"
+              exit 1
+            fi
+            docker rm -f "$cid" >/dev/null
+            cid=''
+          done
+
   required:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    needs: [policy, build, integration, contract, licences]
+    needs: [policy, build, integration, contract, licences, images]
     runs-on: [self-hosted, ariadnev]
     timeout-minutes: 5
     permissions: {}
