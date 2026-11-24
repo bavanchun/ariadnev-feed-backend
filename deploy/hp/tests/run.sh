@@ -85,7 +85,6 @@ import os
 import re
 import subprocess
 import sys
-import yaml
 
 hp_dir, refs_file = sys.argv[1], sys.argv[2]
 base_compose = os.path.join(hp_dir, "compose.yaml")
@@ -107,16 +106,6 @@ with open(refs_file, "r", encoding="utf-8") as fh:
             raise AssertionError(f"Invalid requirement {req} for {cvar}")
         ref_vars.add(cvar)
         dummy_env[cvar] = "dummy-static-validation-value"
-
-with open(base_compose, "r", encoding="utf-8") as fh:
-    base_data = yaml.safe_load(fh) or {}
-
-for sec_name, sec_def in (base_data.get("secrets") or {}).items():
-    if not isinstance(sec_def, dict) or "environment" not in sec_def:
-        raise AssertionError(f"Top-level secret {sec_name} must use environment source")
-    env_name = sec_def["environment"]
-    if env_name not in ref_vars:
-        raise AssertionError(f"Secret {sec_name} uses {env_name}, which is absent from secret-refs.txt")
 
 allowed_subnet_pool = ipaddress.IPv4Network("172.30.224.0/19")
 digest_re = re.compile(r"@sha256:[0-9a-f]{64}$")
@@ -144,6 +133,13 @@ for proj in ("production", "rehearsal"):
         text=True,
     )
     cfg = json.loads(res.stdout)
+
+    for sec_name, sec_def in (cfg.get("secrets") or {}).items():
+        if not isinstance(sec_def, dict) or "environment" not in sec_def:
+            raise AssertionError(f"[{proj}] Top-level secret {sec_name} must use environment source")
+        env_name = sec_def["environment"]
+        if env_name not in ref_vars:
+            raise AssertionError(f"[{proj}] Secret {sec_name} uses {env_name}, which is absent from secret-refs.txt")
 
     services = cfg.get("services") or {}
     if not services:

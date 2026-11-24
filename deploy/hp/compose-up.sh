@@ -42,16 +42,117 @@ write_optional_secrets_override() {
   shift 2
 
   python3 - "$compose_file" "$out_file" "$@" <<'PY'
+import json
+import re
 import sys
-import yaml
 
 compose_path, out_path, *missing_vars = sys.argv[1:]
 missing_set = set(missing_vars)
 
-with open(compose_path, "r", encoding="utf-8") as fh:
-    data = yaml.safe_load(fh) or {}
+def strip_comment(line):
+    in_sq = False
+    in_dq = False
+    for i, ch in enumerate(line):
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+        elif ch == '"' and not in_sq and (i == 0 or line[i - 1] != "\\"):
+            in_dq = not in_dq
+        elif ch == "#" and not in_sq and not in_dq and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+    return line
 
-top_secrets = data.get("secrets") or {}
+def parse_scalar(val):
+    val = val.strip()
+    if len(val) >= 2 and val[0] == val[-1] == '"':
+        return val[1:-1]
+    if len(val) >= 2 and val[0] == val[-1] == "'":
+        return val[1:-1].replace("''", "'")
+    return val
+
+def parse_compose_secrets(path):
+    top_secrets = {}
+    services_secrets = {}
+    top_section = None
+    cur_secret = None
+    cur_svc = None
+    svc_indent = None
+    in_svc_secrets = False
+    svc_secrets_indent = None
+    cur_item_indent = None
+    cur_item = None
+
+    def flush_item():
+        nonlocal cur_item
+        if cur_item is not None and cur_svc is not None:
+            services_secrets.setdefault(cur_svc, []).append(cur_item)
+        cur_item = None
+
+    with open(path, "r", encoding="utf-8") as fh:
+        for raw in fh:
+            cleaned = strip_comment(raw).rstrip("\r\n")
+            if not cleaned.strip():
+                continue
+            indent = len(cleaned) - len(cleaned.lstrip(" "))
+            content = cleaned.strip()
+
+            if indent == 0:
+                flush_item()
+                in_svc_secrets = False
+                cur_svc = None
+                cur_secret = None
+                if content.startswith("secrets:"):
+                    top_section = "secrets"
+                elif content.startswith("services:"):
+                    top_section = "services"
+                else:
+                    top_section = None
+                continue
+
+            if top_section == "secrets":
+                m_kv = re.match(r"^([A-Za-z0-9_.-]+):\s*(.*)$", content)
+                if indent <= 2 and m_kv:
+                    cur_secret = m_kv.group(1)
+                    top_secrets.setdefault(cur_secret, {})
+                elif cur_secret is not None and indent > 2 and m_kv:
+                    top_secrets[cur_secret][m_kv.group(1)] = parse_scalar(m_kv.group(2))
+                continue
+
+            if top_section == "services":
+                if in_svc_secrets and indent <= svc_secrets_indent:
+                    flush_item()
+                    in_svc_secrets = False
+                    cur_item_indent = None
+                if svc_indent is None or indent <= svc_indent:
+                    m_svc = re.match(r"^([A-Za-z0-9_.-]+):\s*$", content)
+                    if m_svc:
+                        cur_svc = m_svc.group(1)
+                        svc_indent = indent
+                        continue
+                if cur_svc is not None and indent > svc_indent and not in_svc_secrets:
+                    if content == "secrets:":
+                        in_svc_secrets = True
+                        svc_secrets_indent = indent
+                        cur_item_indent = None
+                    continue
+                if in_svc_secrets:
+                    if content.startswith("- "):
+                        flush_item()
+                        cur_item_indent = indent
+                        rest = content[2:].strip()
+                        m_inline = re.match(r"^([A-Za-z0-9_.-]+):\s*(.+)$", rest)
+                        if m_inline:
+                            cur_item = {m_inline.group(1): parse_scalar(m_inline.group(2))}
+                        else:
+                            cur_item = parse_scalar(rest)
+                    elif isinstance(cur_item, dict) and cur_item_indent is not None and indent > cur_item_indent:
+                        m_kv = re.match(r"^([A-Za-z0-9_.-]+):\s*(.+)$", content)
+                        if m_kv:
+                            cur_item[m_kv.group(1)] = parse_scalar(m_kv.group(2))
+
+    flush_item()
+    return top_secrets, services_secrets
+
+top_secrets, services_secrets = parse_compose_secrets(compose_path)
 dropped_secret_names = set()
 for sec_name, sec_def in top_secrets.items():
     if isinstance(sec_def, dict) and sec_def.get("environment") in missing_set:
@@ -62,14 +163,8 @@ if not dropped_secret_names:
         fh.write("{}\n")
     sys.exit(0)
 
-services = data.get("services") or {}
 svc_overrides = {}
-for svc_name, svc_def in services.items():
-    if not isinstance(svc_def, dict):
-        continue
-    svc_secrets = svc_def.get("secrets")
-    if not svc_secrets:
-        continue
+for svc_name, svc_secrets in services_secrets.items():
     kept = []
     changed = False
     for entry in svc_secrets:
@@ -96,9 +191,15 @@ if svc_overrides:
             lines.append("    secrets: !override []")
         else:
             lines.append("    secrets: !override")
-            dumped = yaml.safe_dump(kept, sort_keys=False, default_flow_style=False)
-            for item_line in dumped.splitlines():
-                lines.append(f"      {item_line}")
+            for item in kept:
+                if isinstance(item, dict):
+                    items_kv = list(item.items())
+                    first_k, first_v = items_kv[0]
+                    lines.append(f"      - {first_k}: {json.dumps(first_v)}")
+                    for k, v in items_kv[1:]:
+                        lines.append(f"        {k}: {json.dumps(v)}")
+                else:
+                    lines.append(f"      - {json.dumps(item)}")
 
 lines.append("secrets:")
 for sec_name in sorted(dropped_secret_names):
