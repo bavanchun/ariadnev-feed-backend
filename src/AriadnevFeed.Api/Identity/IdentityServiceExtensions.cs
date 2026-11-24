@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using AriadnevFeed.Api.Hosting;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Application;
 using AriadnevFeed.Application.Identity;
@@ -519,6 +520,8 @@ internal static class IdentityServiceExtensions
 
     private static void ConfigureServerEventHandlers(OpenIddictServerBuilder server)
     {
+        server.ConfigureOAuthRateLimiting();
+
         server.AddEventHandler<OpenIddictServerEvents.HandleUserInfoRequestContext>(builder =>
             builder.UseScopedHandler<UserInfoClaimHandler>()
                 .SetOrder(OpenIddictServerHandlers.UserInfo.AttachClaims.Descriptor.Order - 1));

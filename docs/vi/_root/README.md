@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: aea1c9248d10cb9aa809be5d894f023405e2417eb88e1a99b545a45765bb9e04
+source_sha256: 91f193c8c9e083abfc17c3114c5f1be9cb36c5c31a393b4de55fc53f2ec53580
 ---
 
 # Backend AriadnevFeed
@@ -68,6 +68,11 @@ Khi triển khai bằng container, các khóa cấu hình dưới đây kiểm s
   1. Thêm chứng chỉ mới vào vị trí `previous` (`1`) cùng với chứng chỉ hiện hành (`0`) rồi triển khai để mọi host đang chạy cùng chấp nhận cả hai.
   2. Hoán đổi chứng chỉ mới sang vị trí `current` (`0`) và giữ chứng chỉ cũ ở `previous` (`1`).
   3. Gỡ bỏ chứng chỉ cũ chỉ sau khi hết thời hạn refresh token (14 ngày) đối với chứng chỉ mã hóa, sau khi hết thời hạn ID token cộng thêm thời gian cache JWKS đối với chứng chỉ ký, và sau khi các khóa Data Protection mã hóa bằng chứng chỉ cũ đã hết hạn/xoay vòng.
+- **`RateLimits:*`**: giới hạn tốc độ yêu cầu theo cửa sổ cố định, bật trong `appsettings.json` (`Enabled: true`, `WindowSeconds: 60`, `MaxBuckets: 16384` với thu hồi ưu tiên bucket hết hạn trước rồi đến bucket ít lượt truy cập nhất) và tắt trong `appsettings.Development.json` (`Enabled: false`). Các đường dẫn `/v1/health`, `/v1/alive` và `/v1/health/ready` được miễn trừ; địa chỉ IP client lấy từ header proxy tin cậy khi được cấu hình và chuẩn hóa địa chỉ IPv6 về tiền tố `/64`. Khi vượt ngưỡng, API trả về mã `429` kèm `Retry-After`, `RateLimit-Policy` và `RateLimit` (`draft-ietf-httpapi-ratelimit-headers-12`) dưới dạng RFC 9457 Problem Details cho các tuyến REST và điều hướng trình duyệt, và dưới dạng JSON OAuth `temporarily_unavailable` cho các endpoint client:
+  - **Các tuyến REST** (`RestPermitLimit`: `120` mỗi `60` giây): phân tách khóa theo `sub` của bearer token hợp lệ, hoặc theo IP client nếu ẩn danh hay token không hợp lệ.
+  - **Điều hướng trình duyệt** (`/v1/connect/authorize`, `/v1/connect/github/callback`, `/v1/connect/endsession`; `NavigationPermitLimit`: `20` mỗi `60` giây): phân tách khóa theo IP client.
+  - **Các endpoint client** (`/v1/connect/token`, `/v1/connect/revoke`, `/v1/connect/userinfo`): các yêu cầu chưa xác thực và xác thực client hoặc bearer thất bại dùng chung giới hạn theo IP (`UnauthenticatedClientPermitLimit`: `30` mỗi `60` giây); sau khi OpenIddict xác thực thành công, các yêu cầu token/revocation dùng bucket theo `client_id` (`AuthenticatedClientPermitLimit`: `600` mỗi `60` giây) và `userinfo` dùng bucket theo `sub` (`UserInfoPermitLimit`: `120` mỗi `60` giây). **Đo đạc lại khi BFF đi vào hoạt động.**
+- **Header cache cho phản hồi thử thách**: các phản hồi `401` và `403` dưới `/v1` luôn mang `Cache-Control: no-store` mà không thay đổi `Vary`.
 
 ## Kiểm tra
 

@@ -63,6 +63,11 @@ Containerized deployments configure proxy trust, internal listeners, and host fi
   1. Add the new certificate as `previous` (`1`) alongside the current certificate (`0`) and deploy so every running host accepts both.
   2. Swap the new certificate to `current` (`0`) while keeping the old certificate as `previous` (`1`).
   3. Remove the old certificate only after the refresh-token lifetime (14 days) has passed for encryption, after the ID-token lifetime plus JWKS caching has passed for signing, and after Data Protection keys encrypted under the old certificate have expired/rotated.
+- **`RateLimits:*`**: fixed-window rate limiting enabled in `appsettings.json` (`Enabled: true`, `WindowSeconds: 60`, `MaxBuckets: 16384` with expired-first and lowest-hit bounded eviction) and disabled in `appsettings.Development.json` (`Enabled: false`). `/v1/health`, `/v1/alive`, and `/v1/health/ready` are exempt; client IP addresses come from trusted proxy headers when configured and normalize IPv6 addresses to `/64`. Exceeded limits return `429` with `Retry-After`, `RateLimit-Policy`, and `RateLimit` (`draft-ietf-httpapi-ratelimit-headers-12`) as RFC 9457 Problem Details on REST and navigation routes and as OAuth `temporarily_unavailable` JSON on client endpoints:
+  - **REST routes** (`RestPermitLimit`: `120` per `60` s): keyed by verified bearer token `sub`, or by client IP when anonymous or invalid.
+  - **Browser navigations** (`/v1/connect/authorize`, `/v1/connect/github/callback`, `/v1/connect/endsession`; `NavigationPermitLimit`: `20` per `60` s): keyed by client IP.
+  - **Client endpoints** (`/v1/connect/token`, `/v1/connect/revoke`, `/v1/connect/userinfo`): unauthenticated attempts and failed client or bearer authentications share a per-IP limit (`UnauthenticatedClientPermitLimit`: `30` per `60` s); authenticated confidential-client token/revocation calls use a per-`client_id` bucket (`AuthenticatedClientPermitLimit`: `600` per `60` s) and authenticated `userinfo` calls use a per-`sub` bucket (`UserInfoPermitLimit`: `120` per `60` s). **Re-measure when the BFF is live.**
+- **Challenge cache header**: `401` and `403` responses under `/v1` always carry `Cache-Control: no-store` without changing `Vary`.
 
 ## Verify
 
