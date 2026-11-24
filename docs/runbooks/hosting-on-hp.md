@@ -267,3 +267,34 @@ bash deploy/hp/tunnel-off.sh
 
 - **`tunnel-on.sh`**: creates `~/srv/ariadnev-feed/state/public-enabled`, starts `cloudflared` under `ariadnev-feed` with `ARIADNEV_DEPLOY_CONTEXT=release`, and enables/starts `ariadnev-feed-tunnel.service`.
 - **`tunnel-off.sh`**: stops the `cloudflared` container, disables and stops `ariadnev-feed-tunnel.service`, and removes `~/srv/ariadnev-feed/state/public-enabled` without removing or modifying application containers, database state, or Docker volumes. Because `state/public-enabled` is removed and `ariadnev-feed.service` explicitly starts only the 6 private services, subsequent deploys, rollbacks, and host reboots never re-expose the tunnel unexpectedly.
+
+## Sign-in check
+
+Verify end-to-end production GitHub sign-in against `https://feed.ariadnev.com` with:
+
+```bash
+bash deploy/hp/sign-in-check.sh
+```
+
+The script guides an interactive Authorization Code + PKCE sign-in check without exposing credentials or tokens:
+
+- **Separate vault exec-grant scope**: requests an `ak` execution grant for `/usr/bin/curl` under purpose `ariadnev-feed-sign-in-check` (distinct from the `/usr/bin/docker` deployment grant) and delivers `ARIADNEV_PROD_WEB_CLIENT_SECRET` via an ephemeral `age` bundle (`ak secrets run --bundle`). Inside the child `curl` call, the secret is injected via `curl --variable %WEB_CLIENT_SECRET --expand-user` so it never appears on `argv`.
+- **Hidden input and zero token/secret output**: reads the redirected callback URL silently (`read -rs`), never prints authorization codes, PKCE verifiers, access/refresh tokens, or client secrets, verifies the authenticated profile on `/v1/me`, immediately revokes the issued refresh token, and securely shreds (`shred -u`) all temporary files, bundle keys, and secret headers on exit.
+- **Live frontend BFF cutover note**: if `https://feed.ariadnev.com/auth/callback` is already served live behind the frontend BFF, `/v1/connect/token` can return `invalid_grant` because the BFF exchanges the one-time authorization code first. Run this check before public BFF cutover or paste a fresh callback URL captured before BFF exchange.
+
+## Host audit
+
+Run an on-demand host health and security audit or inspect the weekly automated run:
+
+```bash
+bash deploy/hp/host-audit.sh
+```
+
+`deploy/hp/install-units.sh` installs `ariadnev-host-audit.timer` (`Persistent=true`) and `ariadnev-host-audit.service` under `systemd --user` to run `deploy/hp/host-audit.sh` weekly. Each run verifies:
+
+- **Pending OS package updates**: checks `checkupdates` for available system package updates.
+- **Security advisories**: checks `arch-audit --upgradable` for unpatched security advisories affecting installed packages.
+- **Vault certificate expiry**: queries metadata only (`ak secrets get <ref> --json`, never revealing secret values) for configured production certificates and fails if any certificate expires within 60 days.
+- **Notebook availability invariants**: confirms `logind` lid-switch policy is `ignore`, no idle sleep daemon is active, and `wlo1` Wi-Fi power save is `off`.
+
+The script writes a non-secret status summary to `~/srv/ariadnev-feed/state/host-audit.txt` and exits non-zero on any failure so issues surface in `systemctl --user --failed`.
