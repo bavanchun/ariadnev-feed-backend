@@ -181,7 +181,7 @@ main() {
   prefix="$(secret_prefix_for_project "$project")"
 
   local public_enabled="false"
-  if [[ "$project" == "production" && -f "${HOME}/srv/ariadnev-feed/state/public-enabled" ]]; then
+  if [[ "$project" == "production" && -f "${ARIADNEV_SRV_ROOT:-${HOME}/srv/ariadnev-feed}/state/public-enabled" ]]; then
     public_enabled="true"
   fi
 

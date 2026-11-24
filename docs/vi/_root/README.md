@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 9c58bab4ed08c071430a32d850124abab091a5ca4e5a4e0dcd0985aea24e3095
+source_sha256: f7bdc95286b93b40a01791e31e6f8f313be7327a8994e3e05601dedc46fbe9b0
 ---
 
 # Backend AriadnevFeed
@@ -85,6 +85,10 @@ docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REV
 
 - **Ghim digest ảnh nền**: các tầng build và runtime ghim chính xác digest danh sách manifest MCR (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` để build/publish và `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` để chạy). Cập nhật các mã ghim này thủ công thay vì PR tự động: truy vấn digest chỉ mục OCI của MCR bằng `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, cập nhật [Dockerfile](../../../Dockerfile) (cùng manifest triển khai và bảng phụ thuộc của workspace), rồi kiểm chứng ở máy local.
 - **Người dùng chạy và probe kiểm tra sức khỏe**: cả hai target chạy bằng người dùng không có quyền root `$APP_UID` (`1654`) và không khai báo chỉ thị `HEALTHCHECK` trong [Dockerfile](../../../Dockerfile) (Compose sẽ định nghĩa healthcheck riêng cho từng dịch vụ). Cả hai tệp thực thi đều hỗ trợ `--health-probe http://localhost:<port>/v1/health/ready`, trả về mã `0` khi gặp `200`, `1` khi không khỏe mạnh hoặc lỗi kết nối, và `2` khi URL kiểm tra không phải loopback hoặc không hợp lệ.
+
+## Triển khai
+
+Triển khai môi trường production và diễn tập trên máy chủ HP chạy qua Docker Compose với bí mật quản lý bằng `ak`, bản sao lưu PostgreSQL được kiểm chứng trước khi triển khai, chuyển đổi symlink bản phát hành nguyên tử, giám sát bằng systemd user unit và công tắc ngắt Cloudflare Tunnel tường minh; xem [tài liệu vận hành trên máy chủ HP](../runbooks/hosting-on-hp.md) để biết cấu trúc trên máy, quy tắc an toàn và các lệnh vòng đời.
 
 ## Kiểm tra
 

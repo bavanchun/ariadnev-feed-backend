@@ -185,9 +185,31 @@ jobs:
             cid=''
           done
 
+  deploy-scripts:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: [self-hosted, ariadnev]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Lint deployment scripts with shellcheck
+        run: |
+          archive="$RUNNER_TEMP/shellcheck-v0.11.0.linux.x86_64.tar.xz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/shellcheck"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck" --strip-components=1 shellcheck-v0.11.0/shellcheck
+          find deploy/hp -type f -name '*.sh' -print0 | xargs -0 "$RUNNER_TEMP/shellcheck/shellcheck" -x
+      - name: Run static deployment script checks
+        run: bash deploy/hp/tests/run.sh --static
+
   required:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    needs: [policy, build, integration, contract, licences, images]
+    needs: [policy, build, integration, contract, licences, images, deploy-scripts]
     runs-on: [self-hosted, ariadnev]
     timeout-minutes: 5
     permissions: {}

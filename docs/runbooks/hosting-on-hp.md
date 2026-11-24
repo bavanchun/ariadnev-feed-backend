@@ -42,7 +42,7 @@ Traffic enters exclusively through the outbound Cloudflare Tunnel on `cloudflare
   - `refuse_production_teardown <project>` exits non-zero whenever `<project>` equals `ariadnev-feed`. `deploy/hp/rehearsal-teardown.sh` calls it before tearing down `ariadnev-feed-rehearsal`.
   - `require_release_context` refuses to start production unless `ARIADNEV_DEPLOY_CONTEXT=release` is set by the release or tunnel scripts.
 - **Dump and verify before every migration**: whenever the PostgreSQL volume exists, create a custom-format dump (`pg_dump -Fc`) and verify it (`pg_restore --list`) in the same run before running `--ops migrate`. Refuse migrations without a verified dump, and use expand-then-contract compatible migrations so rollbacks stay safe.
-- **Gate public exposure with `state/public-enabled`**: `~/srv/ariadnev-feed/state/public-enabled` is created only by `tunnel-on.sh` and removed only by `tunnel-off.sh`. Production runs enable `--profile public` only when this marker exists, and deploys/rollbacks preserve it. Because `docker compose start` without `-f` starts all existing containers regardless of profile, disabling the tunnel must stop and remove the `cloudflared` container while private startup targets only the private services explicitly.
+- **Gate public exposure with `state/public-enabled`**: `~/srv/ariadnev-feed/state/public-enabled` is created only by `tunnel-on.sh` and removed only by `tunnel-off.sh`. Production runs enable `--profile public` only when this marker exists, and deploys/rollbacks preserve it. Because `docker compose start` without `-f` starts all existing containers regardless of profile, disabling the tunnel must stop the `cloudflared` container while private startup targets only the private services explicitly.
 - **No AppHost or image builds during release/deploy**: never run the Aspire AppHost or build container images while a release gate or deploy is in progress, protecting host memory headroom.
 
 ## Secrets
@@ -195,3 +195,75 @@ bash deploy/hp/restore.sh <dump-file> --confirm-production-restore --project ari
   systemctl --user --failed
   journalctl --user -u ariadnev-feed-backup.service -u ariadnev-feed-restore-check.service
   ```
+
+## Update to a new tag
+
+Deploy a reviewed release tag to production (`ariadnev-feed`) using `deploy-release.sh`:
+
+```bash
+# Dry-run validation (preflight checks only, no state or container changes)
+bash deploy/hp/deploy-release.sh <tag> --check
+
+# Full production deploy
+bash deploy/hp/deploy-release.sh <tag>
+```
+
+On execution, `deploy-release.sh <tag> [--check]` enforces:
+
+1. **Main-line reachability**: fetches tags and verifies `<tag>` is reachable from `origin/main` (refusing tags not merged into `main`) and that any existing `~/srv/ariadnev-feed/releases/<tag>` worktree is clean at the tag commit.
+2. **Preflight checks**: runs `deploy/hp/preflight.sh` to validate the Docker daemon, free disk space, available RAM, deploy lock, exec grant digests (when exposed by `ak`), `logind` lid-switch policy, idle daemons, and Wi-Fi power-save state. With `--check`, `deploy-release.sh` stops here and prints the planned deployment steps without modifying releases, state markers, or running containers.
+3. **Pre-deploy backup**: whenever the `pg-data` volume exists, takes and verifies a `pre-deploy` dump (`deploy/hp/backup.sh --project ariadnev-feed --reason pre-deploy`) before applying migrations.
+4. **Release worktree, migration, atomic switch, and unit setup**: checks out `<tag>` into a detached git worktree at `~/srv/ariadnev-feed/releases/<tag>`, builds the `api` and `ingestion` images locally, runs `--ops migrate` while recording the outcome in `~/srv/ariadnev-feed/state/migration-applied`, switches the `~/srv/ariadnev-feed/current` symlink atomically and updates `state/previous-tag` and `state/deployed-tag`, starts the production stack via `compose-up.sh`, waits for container health, installs/updates user systemd units via `install-units.sh`, and verifies public `/v1/health` only if `~/srv/ariadnev-feed/state/public-enabled` exists (rolling back automatically to `previous-tag` if a post-switch step fails).
+5. **Retention and audit log**: keeps the newest **3** release directories under `~/srv/ariadnev-feed/releases/` plus the release referenced by `state/previous-tag` (never pruning the active `current` target), and appends a single-line record to `~/srv/ariadnev-feed/state/deploy.log`.
+
+## Rollback
+
+Roll production back to the previous release (from `state/previous-tag`) or to a specific retained release tag:
+
+```bash
+# Roll back to state/previous-tag
+bash deploy/hp/rollback.sh
+
+# Roll back to a specific tag
+bash deploy/hp/rollback.sh <tag>
+```
+
+If the target release's container images were pruned, `rollback.sh` automatically rebuilds them from `~/srv/ariadnev-feed/releases/<tag>` before switching the `current` symlink, updating `state/deployed-tag` and `state/previous-tag`, and restarting the stack (respecting `state/public-enabled`).
+
+- **Expand-then-contract migration rule**: forward schema migrations must remain backward-compatible with the previous release (**expand-then-contract**) so automatic or manual rollbacks can safely run older application binaries against the migrated database. If a migration is not backward-compatible, restore the pre-deploy database dump instead of relying on an application-only rollback:
+  ```bash
+  bash deploy/hp/restore.sh <pre-deploy dump> --confirm-production-restore
+  ```
+- **Migration status messages**: `rollback.sh` inspects `~/srv/ariadnev-feed/state/migration-applied` and prints one of two messages:
+  - When `state/migration-applied` records that migrations were applied for the rolled-back release, `rollback.sh` warns that forward database migrations were applied and are not automatically reversed, reminding you to confirm backward compatibility or restore with `deploy/hp/restore.sh <pre-deploy dump> --confirm-production-restore`.
+  - When `state/migration-applied` records that no migration ran for the rolled-back release, `rollback.sh` reports that no schema migration was applied during that deployment.
+
+## Boot and supervision
+
+Production containers and scheduled backup/restore timers are supervised by the user systemd manager (`systemd --user`):
+
+1. **Enable lingering**: enable user lingering once so `systemd --user` starts at host boot without an interactive login and stays active across logouts:
+   ```bash
+   loginctl enable-linger "$USER"
+   ```
+2. **Install units**: run `deploy/hp/install-units.sh` to install the user unit files, reload `systemd --user`, and enable the boot units and timers:
+   ```bash
+   bash deploy/hp/install-units.sh
+   ```
+3. **`ariadnev-feed.service`**: runs `deploy/hp/wait-docker.sh <seconds>` to poll the Docker socket until Docker is ready, starts the 6 private services (`postgres`, `rabbitmq`, `valkey`, `otel-lgtm`, `ingestion`, `api`) explicitly (reusing existing containers and `/run/secrets/*` mounts without reading secrets from the `ak` vault at boot), and runs `deploy/hp/wait-healthy.sh ariadnev-feed`.
+4. **`ariadnev-feed-tunnel.service`**: manages the `cloudflared` tunnel container after `ariadnev-feed.service` is up and is gated by `ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled`, so the tunnel starts at boot only when public exposure is enabled.
+
+## Public kill switch
+
+`deploy/hp/tunnel-on.sh` and `deploy/hp/tunnel-off.sh` are the sole owners of `~/srv/ariadnev-feed/state/public-enabled`:
+
+```bash
+# Enable public tunnel exposure
+bash deploy/hp/tunnel-on.sh
+
+# Disable public tunnel exposure immediately
+bash deploy/hp/tunnel-off.sh
+```
+
+- **`tunnel-on.sh`**: creates `~/srv/ariadnev-feed/state/public-enabled`, starts `cloudflared` under `ariadnev-feed` with `ARIADNEV_DEPLOY_CONTEXT=release`, and enables/starts `ariadnev-feed-tunnel.service`.
+- **`tunnel-off.sh`**: stops the `cloudflared` container, disables and stops `ariadnev-feed-tunnel.service`, and removes `~/srv/ariadnev-feed/state/public-enabled` without removing or modifying application containers, database state, or Docker volumes. Because `state/public-enabled` is removed and `ariadnev-feed.service` explicitly starts only the 6 private services, subsequent deploys, rollbacks, and host reboots never re-expose the tunnel unexpectedly.

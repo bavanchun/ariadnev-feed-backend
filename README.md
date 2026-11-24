@@ -81,6 +81,10 @@ docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REV
 - **Base image pins**: build and runtime stages pin exact MCR manifest-list digests (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` for build/publish and `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` for runtime). Update image pins by hand rather than automated dependency PRs: query the MCR OCI index digest with `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, update [Dockerfile](Dockerfile) (plus deploy manifests and the workspace dependency table), and verify locally.
 - **Runtime user and health probe**: both targets run as the non-root `$APP_UID` (`1654`) user with no `HEALTHCHECK` instruction in [Dockerfile](Dockerfile) (Compose defines per-service healthchecks). Both host binaries support `--health-probe http://localhost:<port>/v1/health/ready`, exiting `0` on `200`, `1` on unhealthy or connection failure, and `2` on non-loopback or invalid probe URLs.
 
+## Deploy
+
+Production and rehearsal deployments on the HP host run via Docker Compose with `ak`-managed secrets, verified pre-deploy PostgreSQL backups, atomic release symlink switches, user systemd supervision, and an explicit Cloudflare Tunnel kill switch; see [docs/runbooks/hosting-on-hp.md](docs/runbooks/hosting-on-hp.md) for host layout, safety rules, and lifecycle commands.
+
 ## Verify
 
 ```bash
