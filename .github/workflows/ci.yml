@@ -204,8 +204,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shellcheck"
           tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck" --strip-components=1 shellcheck-v0.11.0/shellcheck
           find deploy/hp -type f -name '*.sh' -print0 | xargs -0 "$RUNNER_TEMP/shellcheck/shellcheck" -x
+      - name: Install Docker Compose CLI plugin
+        run: |
+          plugin="$RUNNER_TEMP/docker-config/cli-plugins/docker-compose"
+          mkdir -p "$(dirname "$plugin")"
+          curl --fail --silent --show-error --location --output "$plugin" \
+            https://github.com/docker/compose/releases/download/v5.6.1/docker-compose-linux-x86_64
+          echo "47737f4236e6d3ccea7291995203f8f018058783b4c3a9469119811a0b5db8c0  $plugin" | sha256sum --check
+          chmod 0755 "$plugin"
       - name: Run static deployment script checks
-        run: bash deploy/hp/tests/run.sh --static
+        run: DOCKER_CONFIG="$RUNNER_TEMP/docker-config" bash deploy/hp/tests/run.sh --static
 
   required:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
