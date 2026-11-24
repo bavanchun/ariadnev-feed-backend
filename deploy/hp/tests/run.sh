@@ -8,6 +8,7 @@ HP_DIR="$(cd "${TESTS_DIR}/.." && pwd -P)"
 source "${HP_DIR}/lib.sh"
 
 STATIC_TMP=""
+STATIC_RELEASE_TMP=""
 HOST_TMP=""
 HOST_BACKUP_TMP=""
 TEST_PROJECT_NAME="ariadnev-feed-test"
@@ -36,6 +37,9 @@ cleanup() {
   fi
   if [[ -n "$STATIC_TMP" && -d "$STATIC_TMP" ]]; then
     rm -rf "$STATIC_TMP"
+  fi
+  if [[ -n "$STATIC_RELEASE_TMP" && -d "$STATIC_RELEASE_TMP" ]]; then
+    rm -rf "$STATIC_RELEASE_TMP"
   fi
   if [[ -n "$HOST_BACKUP_TMP" && -d "$HOST_BACKUP_TMP" ]]; then
     rm -rf "$HOST_BACKUP_TMP"
@@ -81,7 +85,6 @@ import os
 import re
 import subprocess
 import sys
-import yaml
 
 hp_dir, refs_file = sys.argv[1], sys.argv[2]
 base_compose = os.path.join(hp_dir, "compose.yaml")
@@ -103,16 +106,6 @@ with open(refs_file, "r", encoding="utf-8") as fh:
             raise AssertionError(f"Invalid requirement {req} for {cvar}")
         ref_vars.add(cvar)
         dummy_env[cvar] = "dummy-static-validation-value"
-
-with open(base_compose, "r", encoding="utf-8") as fh:
-    base_data = yaml.safe_load(fh) or {}
-
-for sec_name, sec_def in (base_data.get("secrets") or {}).items():
-    if not isinstance(sec_def, dict) or "environment" not in sec_def:
-        raise AssertionError(f"Top-level secret {sec_name} must use environment source")
-    env_name = sec_def["environment"]
-    if env_name not in ref_vars:
-        raise AssertionError(f"Secret {sec_name} uses {env_name}, which is absent from secret-refs.txt")
 
 allowed_subnet_pool = ipaddress.IPv4Network("172.30.224.0/19")
 digest_re = re.compile(r"@sha256:[0-9a-f]{64}$")
@@ -140,6 +133,13 @@ for proj in ("production", "rehearsal"):
         text=True,
     )
     cfg = json.loads(res.stdout)
+
+    for sec_name, sec_def in (cfg.get("secrets") or {}).items():
+        if not isinstance(sec_def, dict) or "environment" not in sec_def:
+            raise AssertionError(f"[{proj}] Top-level secret {sec_name} must use environment source")
+        env_name = sec_def["environment"]
+        if env_name not in ref_vars:
+            raise AssertionError(f"[{proj}] Secret {sec_name} uses {env_name}, which is absent from secret-refs.txt")
 
     services = cfg.get("services") or {}
     if not services:
@@ -383,6 +383,8 @@ PY
   local unit_file
   local -a unit_files=()
   for unit_file in \
+    ariadnev-feed.service \
+    ariadnev-feed-tunnel.service \
     ariadnev-feed-backup.service \
     ariadnev-feed-backup.timer \
     ariadnev-feed-restore-check.service \
@@ -398,18 +400,20 @@ PY
     local stub_home="${STATIC_TMP}/systemd-home"
     mkdir -p "${stub_home}/srv/ariadnev-feed/current/deploy/hp" "${stub_home}/runtime" "${stub_home}/.config" "${stub_home}/.local/share"
     chmod 0700 "${stub_home}/runtime"
-    printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/hp/backup.sh"
-    printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/hp/verify-restore.sh"
-    chmod 0755 "${stub_home}/srv/ariadnev-feed/current/deploy/hp/backup.sh" "${stub_home}/srv/ariadnev-feed/current/deploy/hp/verify-restore.sh"
+    local stub_exec
+    for stub_exec in backup.sh verify-restore.sh wait-docker.sh wait-healthy.sh; do
+      printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/hp/${stub_exec}"
+      chmod 0755 "${stub_home}/srv/ariadnev-feed/current/deploy/hp/${stub_exec}"
+    done
 
     HOME="$stub_home" \
       XDG_RUNTIME_DIR="${stub_home}/runtime" \
       XDG_CONFIG_HOME="${stub_home}/.config" \
       XDG_DATA_HOME="${stub_home}/.local/share" \
       systemd-analyze --user verify "${unit_files[@]}" || fail "systemd-analyze --user verify failed"
-    pass "systemd user units verified with stub executables"
+    pass "all 6 systemd user units verified with stub executables"
   else
-    pass "systemd-analyze unavailable; checked systemd unit file presence"
+    pass "systemd-analyze unavailable; checked all 6 systemd unit files"
   fi
 
   if bash "${HP_DIR}/backup.sh" >/dev/null 2>&1; then
@@ -486,10 +490,552 @@ SH
   pass "backup.sh --dry-run retention selection matches expected keep/delete set"
 }
 
+run_static_release_checks() {
+  local script_name
+  for script_name in \
+    wait-docker.sh \
+    preflight.sh \
+    install-units.sh \
+    tunnel-on.sh \
+    tunnel-off.sh \
+    deploy-release.sh \
+    rollback.sh; do
+    [[ -x "${HP_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HP_DIR}/${script_name}"
+  done
+  pass "release, tunnel, preflight, wait-docker, and unit-installer scripts exist and are executable"
+
+  grep -Fq 'ExecStart=/usr/bin/docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion' "${HP_DIR}/systemd/ariadnev-feed.service" \
+    || fail "ariadnev-feed.service does not restrict ExecStart to the 6 private services"
+  if grep -Eq '^ExecStart=.*cloudflared' "${HP_DIR}/systemd/ariadnev-feed.service"; then
+    fail "ariadnev-feed.service must not start cloudflared"
+  fi
+  grep -Fq 'ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled' "${HP_DIR}/systemd/ariadnev-feed-tunnel.service" \
+    || fail "ariadnev-feed-tunnel.service missing public-enabled ConditionPathExists"
+  grep -Fq 'ExecStart=/usr/bin/docker compose -p ariadnev-feed start cloudflared' "${HP_DIR}/systemd/ariadnev-feed-tunnel.service" \
+    || fail "ariadnev-feed-tunnel.service missing cloudflared ExecStart"
+  pass "systemd production and tunnel service units match private/public isolation contract"
+
+  STATIC_RELEASE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ariadnev-static-release.XXXXXX")"
+  chmod 0700 "$STATIC_RELEASE_TMP"
+
+  setup_ak_shim "$STATIC_RELEASE_TMP"
+
+  local srv_root="${STATIC_RELEASE_TMP}/srv"
+  local origin_repo="${STATIC_RELEASE_TMP}/origin.git"
+  local work_seed="${STATIC_RELEASE_TMP}/seed"
+  local stub_home="${STATIC_RELEASE_TMP}/home"
+  local stub_bin="${STATIC_RELEASE_TMP}/stub-bin"
+  local stub_state="${STATIC_RELEASE_TMP}/stub-state"
+  mkdir -p "$srv_root" "$origin_repo" "$work_seed" "$stub_bin" "$stub_state" "${stub_state}/images"
+  mkdir -p "${stub_home}/.config/systemd/user" "${stub_home}/.local/share" "${stub_home}/runtime"
+  chmod 0700 "$srv_root" "$stub_home" "${stub_home}/runtime" "$stub_state"
+
+  local secret_sentinel="stub-test-ref-value-placeholder"
+  local refs_file="${HP_DIR}/secret-refs.txt"
+  local suffix
+  while IFS= read -r suffix; do
+    [[ -n "$suffix" ]] || continue
+    printf '%s' "$secret_sentinel" > "${STATIC_RELEASE_TMP}/store/ARIADNEV_PROD_${suffix}"
+    chmod 0600 "${STATIC_RELEASE_TMP}/store/ARIADNEV_PROD_${suffix}"
+  done < <(awk '!/^[[:space:]]*(#|$)/ && $4 == "required" { print $2 }' "$refs_file")
+
+  cat > "${stub_bin}/docker" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+
+state_dir="${STUB_STATE:?STUB_STATE must be set}"
+printf '%s\n' "$*" >> "${state_dir}/docker.log"
+
+image_marker() {
+  printf '%s/images/%s' "$state_dir" "$(printf '%s' "$1" | tr '/:' '__')"
+}
+
+case "${1:-}" in
+  info)
+    exit 0
+    ;;
+  build)
+    prev=""
+    tag_ref=""
+    for arg in "$@"; do
+      if [[ "$prev" == "-t" || "$prev" == "--tag" ]]; then
+        tag_ref="$arg"
+      elif [[ "$arg" == -t=* ]]; then
+        tag_ref="${arg#-t=}"
+      elif [[ "$arg" == --tag=* ]]; then
+        tag_ref="${arg#--tag=}"
+      fi
+      prev="$arg"
+    done
+    if [[ -n "$tag_ref" ]]; then
+      mkdir -p "${state_dir}/images"
+      : > "$(image_marker "$tag_ref")"
+    fi
+    exit 0
+    ;;
+  image)
+    if [[ "${2:-}" == "inspect" ]]; then
+      prev=""
+      last_arg=""
+      for arg in "${@:3}"; do
+        if [[ "$prev" == "--format" || "$prev" == "-f" ]]; then
+          prev="$arg"
+          continue
+        fi
+        prev="$arg"
+        if [[ "$arg" != -* ]]; then
+          last_arg="$arg"
+        fi
+      done
+      if [[ -n "$last_arg" && -f "$(image_marker "$last_arg")" ]]; then
+        printf 'sha256:stub\n'
+        exit 0
+      fi
+      exit 1
+    elif [[ "${2:-}" == "rm" || "${2:-}" == "remove" ]]; then
+      for arg in "${@:3}"; do
+        [[ "$arg" == -* ]] && continue
+        rm -f "$(image_marker "$arg")"
+      done
+      exit 0
+    fi
+    ;;
+  volume)
+    if [[ "${2:-}" == "ls" ]]; then
+      if [[ -f "${state_dir}/pg-data-exists" ]]; then
+        printf 'ariadnev-feed_pg-data\n'
+      fi
+      exit 0
+    fi
+    if [[ "${2:-}" == "inspect" ]]; then
+      if [[ -f "${state_dir}/pg-data-exists" ]]; then
+        printf '[]\n'
+        exit 0
+      fi
+      exit 1
+    fi
+    ;;
+  ps)
+    if [[ "$*" == *"service=postgres"* ]]; then
+      if [[ -f "${state_dir}/pg-data-exists" ]]; then
+        printf 'stub-postgres-cid\n'
+      fi
+    elif [[ "$*" == *"service=cloudflared"* ]]; then
+      if [[ -f "${state_dir}/cloudflared-running" ]]; then
+        printf 'stub-cloudflared-cid\n'
+      fi
+    elif [[ -f "${state_dir}/stack-started" ]]; then
+      printf 'stub-api-cid\n'
+      if [[ -f "${state_dir}/pg-data-exists" ]]; then
+        printf 'stub-postgres-cid\n'
+      fi
+      if [[ -f "${state_dir}/cloudflared-running" ]]; then
+        printf 'stub-cloudflared-cid\n'
+      fi
+    fi
+    exit 0
+    ;;
+  inspect)
+    if [[ "$*" == *"com.docker.compose.service"* ]]; then
+      if [[ -f "${state_dir}/unhealthy-now" ]]; then
+        case "$*" in
+          *stub-api-cid*) printf 'api|running|unhealthy|0\n' ;;
+          *stub-postgres-cid*) printf 'postgres|running|healthy|0\n' ;;
+          *stub-cloudflared-cid*) printf 'cloudflared|running|healthy|0\n' ;;
+          *) printf 'api|running|unhealthy|0\n' ;;
+        esac
+      else
+        case "$*" in
+          *stub-postgres-cid*) printf 'postgres|running|healthy|0\n' ;;
+          *stub-cloudflared-cid*) printf 'cloudflared|running|healthy|0\n' ;;
+          *) printf 'api|running|healthy|0\n' ;;
+        esac
+      fi
+    elif [[ "$*" == *"State.Status"* ]]; then
+      printf 'running\n'
+    else
+      if [[ -f "${state_dir}/unhealthy-now" ]]; then
+        printf 'unhealthy\n'
+      else
+        printf 'healthy\n'
+      fi
+    fi
+    exit 0
+    ;;
+  exec)
+    if [[ "$*" == *"pg_dump"* ]]; then
+      printf 'PGDMP-STUB\n'
+      exit 0
+    fi
+    if [[ "$*" == *"pg_restore"* ]]; then
+      cat >/dev/null
+      exit 0
+    fi
+    if [[ "$*" == *"psql"* ]]; then
+      if [[ "$*" == *"pg_class"* ]]; then
+        printf 'feed\n'
+      elif [[ "$*" == *"SELECT count"* ]]; then
+        printf '1\n'
+      fi
+      exit 0
+    fi
+    exit 0
+    ;;
+  compose)
+    has_ps=false
+    has_postgres=false
+    has_cloudflared=false
+    has_up=false
+    has_start=false
+    has_stop=false
+    has_rm=false
+    has_public=false
+    for arg in "$@"; do
+      case "$arg" in
+        ps) has_ps=true ;;
+        postgres) has_postgres=true ;;
+        cloudflared) has_cloudflared=true ;;
+        up) has_up=true ;;
+        start) has_start=true ;;
+        stop) has_stop=true ;;
+        rm) has_rm=true ;;
+        public) has_public=true ;;
+      esac
+    done
+    if [[ "$has_ps" == "true" ]]; then
+      if [[ "$has_postgres" == "true" ]]; then
+        [[ -f "${state_dir}/pg-data-exists" ]] && printf 'stub-postgres-cid\n'
+      elif [[ "$has_cloudflared" == "true" ]]; then
+        [[ -f "${state_dir}/cloudflared-running" ]] && printf 'stub-cloudflared-cid\n'
+      elif [[ -f "${state_dir}/stack-started" ]]; then
+        printf 'stub-api-cid\n'
+      fi
+      exit 0
+    fi
+    if [[ "$has_up" == "true" ]]; then
+      if [[ "${STUB_FAIL_COMPOSE_UP:-0}" == "1" ]]; then
+        exit 1
+      fi
+      : > "${state_dir}/stack-started"
+      : > "${state_dir}/pg-data-exists"
+      if [[ -n "${STUB_UNHEALTHY_TAG:-}" && "$*" == *"releases/${STUB_UNHEALTHY_TAG}/"* ]]; then
+        : > "${state_dir}/unhealthy-now"
+      else
+        rm -f "${state_dir}/unhealthy-now"
+      fi
+      if [[ "$has_cloudflared" == "true" || "$has_public" == "true" ]]; then
+        : > "${state_dir}/cloudflared-running"
+      fi
+    elif [[ "$has_start" == "true" ]]; then
+      : > "${state_dir}/stack-started"
+      if [[ "$has_cloudflared" == "true" ]]; then
+        : > "${state_dir}/cloudflared-running"
+      fi
+    elif [[ "$has_stop" == "true" || "$has_rm" == "true" ]]; then
+      if [[ "$has_cloudflared" == "true" ]]; then
+        rm -f "${state_dir}/cloudflared-running"
+      fi
+    fi
+    exit 0
+    ;;
+esac
+exit 0
+SH
+
+  cat > "${stub_bin}/systemd-analyze" <<'SH'
+#!/usr/bin/env bash
+if [[ "$*" == *"cat-config"* && "$*" == *"logind.conf"* ]]; then
+  printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n'
+fi
+exit 0
+SH
+
+  cat > "${stub_bin}/pgrep" <<'SH'
+#!/usr/bin/env bash
+exit 1
+SH
+
+  cat > "${stub_bin}/iw" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == *"power_save"* ]]; then
+  printf '\tPower save: off\n'
+  exit 0
+fi
+printf 'phy#0\n\tInterface wlan0\n\t\ttype managed\n'
+exit 0
+SH
+
+  cat > "${stub_bin}/systemctl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+state_dir="${STUB_STATE:?STUB_STATE must be set}"
+case "$*" in
+  *"list-unit-files"*"ariadnev-feed-tunnel.service"*)
+    printf 'ariadnev-feed-tunnel.service enabled\n'
+    ;;
+  *"enable --now"*".timer"*)
+    : > "${state_dir}/timers-enabled-now"
+    ;;
+  *"start"*"ariadnev-feed-tunnel.service"*|*"enable --now"*"ariadnev-feed-tunnel.service"*)
+    : > "${state_dir}/tunnel-unit-started"
+    ;;
+  *"start"*"ariadnev-feed.service"*)
+    if [[ ! -f "${state_dir}/stack-started" ]]; then
+      printf 'stub error: ariadnev-feed.service started before compose up\n' >&2
+      exit 1
+    fi
+    ;;
+  *"stop"*"ariadnev-feed-tunnel.service"*|*"disable --now"*"ariadnev-feed-tunnel.service"*)
+    rm -f "${state_dir}/tunnel-unit-started"
+    ;;
+  *"is-active"*"ariadnev-feed-tunnel.service"*)
+    if [[ -f "${state_dir}/tunnel-unit-started" ]]; then
+      printf 'active\n'
+      exit 0
+    fi
+    printf 'inactive\n'
+    exit 3
+    ;;
+  *"is-active"*)
+    printf 'active\n'
+    ;;
+  *"is-enabled"*)
+    printf 'enabled\n'
+    ;;
+esac
+exit 0
+SH
+
+  cat > "${stub_bin}/loginctl" <<'SH'
+#!/usr/bin/env bash
+if [[ "$*" == *"--value"* ]]; then
+  printf 'yes\n'
+else
+  printf 'Linger=yes\n'
+fi
+exit 0
+SH
+
+  cat > "${stub_bin}/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [[ "$arg" == "-w" || "$arg" == --write-out* ]]; then
+    printf '200'
+    exit 0
+  fi
+done
+printf 'ok\n'
+exit 0
+SH
+
+  chmod 0755 \
+    "${stub_bin}/docker" \
+    "${stub_bin}/systemd-analyze" \
+    "${stub_bin}/pgrep" \
+    "${stub_bin}/iw" \
+    "${stub_bin}/systemctl" \
+    "${stub_bin}/loginctl" \
+    "${stub_bin}/curl"
+
+  git init --bare "$origin_repo" >/dev/null
+  git -C "$origin_repo" symbolic-ref HEAD refs/heads/main
+
+  git init -b main "$work_seed" >/dev/null
+  git -C "$work_seed" config user.name "Fixture Runner"
+  git -C "$work_seed" config user.email "fixture@example.invalid"
+  mkdir -p "${work_seed}/deploy/hp"
+  cp -a "${HP_DIR}/." "${work_seed}/deploy/hp/"
+  cp "${HP_DIR}/../../.gitignore" "${work_seed}/.gitignore"
+  rm -f "${work_seed}/deploy/hp/compose.release.yaml" "${work_seed}/deploy/hp/compose.optional-secrets.yaml"
+  printf 'FROM scratch\n' > "${work_seed}/Dockerfile"
+  git -C "$work_seed" add .
+  git -C "$work_seed" commit -m "chore: initial release fixture" >/dev/null
+  git -C "$work_seed" tag -a v0.3.0 -m "Release v0.3.0"
+  git -C "$work_seed" remote add origin "$origin_repo"
+  git -C "$work_seed" push -u origin main v0.3.0 >/dev/null 2>&1
+
+  git -C "$work_seed" checkout -b develop >/dev/null 2>&1
+  printf 'develop-only\n' > "${work_seed}/dev-only.txt"
+  git -C "$work_seed" add dev-only.txt
+  git -C "$work_seed" commit -m "feat: develop only change" >/dev/null
+  git -C "$work_seed" tag -a v0.3.1 -m "Develop-only tag v0.3.1"
+  git -C "$work_seed" push -u origin develop v0.3.1 >/dev/null 2>&1
+
+  git clone "$origin_repo" "${srv_root}/source" >/dev/null 2>&1
+
+  printf 'MemAvailable:    8388608 kB\n' > "${STATIC_RELEASE_TMP}/meminfo"
+
+  local -a rel_env=(
+    "ARIADNEV_SRV_ROOT=${srv_root}"
+    "ARIADNEV_PREFLIGHT_MIN_DISK_GIB=1"
+    "ARIADNEV_MEMINFO_FILE=${STATIC_RELEASE_TMP}/meminfo"
+    "HOME=${stub_home}"
+    "XDG_RUNTIME_DIR=${stub_home}/runtime"
+    "XDG_CONFIG_HOME=${stub_home}/.config"
+    "XDG_DATA_HOME=${stub_home}/.local/share"
+    "AK_SHIM_STORE_DIR=${STATIC_RELEASE_TMP}/store"
+    "AK_SHIM_USE_PATH_DOCKER=1"
+    "STUB_STATE=${stub_state}"
+    "PATH=${stub_bin}:${STATIC_RELEASE_TMP}/bin:${PATH}"
+  )
+
+  env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3.0 >/dev/null \
+    || fail "deploy-release.sh --check v0.3.0 failed on main tag"
+
+  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3.1 >/dev/null 2>&1; then
+    fail "deploy-release.sh --check v0.3.1 accepted tag reachable only from develop"
+  fi
+  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3 >/dev/null 2>&1; then
+    fail "deploy-release.sh --check accepted non-semver tag v0.3"
+  fi
+  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check latest >/dev/null 2>&1; then
+    fail "deploy-release.sh --check accepted non-semver tag latest"
+  fi
+  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v9.9.9 >/dev/null 2>&1; then
+    fail "deploy-release.sh --check accepted missing tag v9.9.9"
+  fi
+
+  mkdir -p "${srv_root}/releases"
+  git -C "${srv_root}/source" worktree add --detach "${srv_root}/releases/v0.3.0" v0.3.0 >/dev/null 2>&1
+  printf 'dirty\n' > "${srv_root}/releases/v0.3.0/dirty.txt"
+  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3.0 >/dev/null 2>&1; then
+    fail "deploy-release.sh --check accepted dirty pre-existing releases/v0.3.0 worktree"
+  fi
+  git -C "${srv_root}/source" worktree remove --force "${srv_root}/releases/v0.3.0" >/dev/null 2>&1
+  rm -rf "${srv_root}/releases/v0.3.0"
+  pass "deploy-release.sh --check validates main ancestry, semver, tag presence, and clean worktree"
+
+  env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" v0.3.0 >/dev/null
+  [[ -L "${srv_root}/current" ]] || fail "Initial deploy did not create current symlink"
+  [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.0" ]] || fail "current symlink does not target releases/v0.3.0"
+  [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.0" ]] || fail "state/deployed-tag is not v0.3.0 after initial deploy"
+  [[ "$(<"${srv_root}/state/migration-applied")" == yes* ]] || fail "state/migration-applied did not start with yes on initial deploy"
+  [[ -s "${srv_root}/state/deploy.log" ]] || fail "state/deploy.log missing or empty after initial deploy"
+  if grep -Fq "$secret_sentinel" "${srv_root}/state/deploy.log"; then
+    fail "state/deploy.log leaked secret placeholder"
+  fi
+  pass "initial deploy-release.sh v0.3.0 succeeded and recorded clean state"
+
+  git -C "$work_seed" tag -d v0.3.1 >/dev/null
+  git -C "$work_seed" push origin :refs/tags/v0.3.1 >/dev/null 2>&1
+  git -C "${srv_root}/source" tag -d v0.3.1 >/dev/null 2>&1 || true
+  git -C "$work_seed" checkout main >/dev/null 2>&1
+  printf '0.3.1\n' > "${work_seed}/VERSION"
+  git -C "$work_seed" add VERSION
+  git -C "$work_seed" commit -m "chore: bump version to 0.3.1" >/dev/null
+  git -C "$work_seed" tag -a v0.3.1 -m "Release v0.3.1"
+  git -C "$work_seed" push origin main v0.3.1 >/dev/null 2>&1
+
+  : > "${stub_state}/pg-data-exists"
+  env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" v0.3.1 >/dev/null
+  [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.1" ]] || fail "current symlink did not switch to releases/v0.3.1"
+  [[ "$(<"${srv_root}/state/previous-tag")" == "v0.3.0" ]] || fail "state/previous-tag is not v0.3.0"
+  [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.1" ]] || fail "state/deployed-tag is not v0.3.1"
+  [[ "$(<"${srv_root}/state/migration-applied")" == no* ]] || fail "state/migration-applied did not start with no when migrations were unchanged"
+  if ! compgen -G "${srv_root}/backups/platform-*-pre-deploy.dump" >/dev/null; then
+    fail "deploy-release.sh v0.3.1 did not create a pre-deploy backup dump"
+  fi
+  pass "deploy-release.sh v0.3.1 backed up existing pg-data and skipped unchanged migrations"
+
+  local rb_safe_out
+  rb_safe_out="$(env "${rel_env[@]}" bash "${HP_DIR}/rollback.sh" 2>&1)"
+  grep -Fq 'no migration applied: safe.' <<< "$rb_safe_out" || fail "rollback.sh did not print safe no-migration message"
+  [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.0" ]] || fail "rollback.sh did not set deployed-tag to v0.3.0"
+  [[ "$(<"${srv_root}/state/previous-tag")" == "v0.3.1" ]] || fail "rollback.sh did not set previous-tag to v0.3.1"
+  [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.0" ]] || fail "rollback.sh did not switch current to releases/v0.3.0"
+
+  printf 'yes /tmp/pre-deploy.dump\n' > "${srv_root}/state/migration-applied"
+  rm -f "${stub_state}/images/"*v0.3.1*
+  local rb_warn_out
+  rb_warn_out="$(env "${rel_env[@]}" bash "${HP_DIR}/rollback.sh" v0.3.1 2>&1)"
+  grep -Fq 'migration applied: old release runs on the new schema only if the release notes say the migration is backward compatible; otherwise run deploy/hp/restore.sh' <<< "$rb_warn_out" \
+    || fail "rollback.sh did not print migration warning message"
+  [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.1" ]] || fail "rollback.sh v0.3.1 did not update deployed-tag"
+  [[ -f "${stub_state}/images/ariadnev-feed-api_v0.3.1" ]] || fail "rollback.sh v0.3.1 did not rebuild missing release image"
+  pass "rollback.sh safe path, migration warning path, and missing-image rebuild verified"
+
+  if env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null 2>&1; then
+    fail "tunnel-on.sh succeeded without ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN"
+  fi
+  [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "tunnel-on.sh created public-enabled when token was missing"
+
+  printf '%s' "$secret_sentinel" > "${STATIC_RELEASE_TMP}/store/ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN"
+  chmod 0600 "${STATIC_RELEASE_TMP}/store/ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN"
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  [[ -f "${srv_root}/state/public-enabled" ]] || fail "tunnel-on.sh did not create state/public-enabled"
+  [[ "$(stat -c '%a' "${srv_root}/state/public-enabled")" == "600" ]] || fail "state/public-enabled is not mode 0600"
+
+  local log_lines_before=0
+  if [[ -f "${stub_state}/docker.log" ]]; then
+    log_lines_before="$(wc -l < "${stub_state}/docker.log")"
+  fi
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "tunnel-off.sh did not remove state/public-enabled"
+
+  local banned_d banned_rv banned_vr banned_vp banned_sp banned_pat
+  banned_d="d""own"
+  banned_rv="rm[[:space:]]+-v"
+  banned_vr="volume"
+  banned_vp="system[[:space:]]+prune"
+  banned_sp="prune"
+  banned_pat="(^|[^a-zA-Z0-9_])(${banned_d}|${banned_vr}|${banned_sp})([^a-zA-Z0-9_]|$)|${banned_rv}|${banned_vp}"
+  if tail -n "+$((log_lines_before + 1))" "${stub_state}/docker.log" | grep -E "$banned_pat" >/dev/null 2>&1; then
+    fail "tunnel-off.sh invoked forbidden docker command"
+  fi
+  [[ -f "${stub_state}/timers-enabled-now" ]] || fail "install-units.sh did not run enable --now on timer units"
+
+  if STUB_FAIL_COMPOSE_UP=1 env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null 2>&1; then
+    fail "tunnel-on.sh succeeded when compose-up.sh failed"
+  fi
+  [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "tunnel-on.sh left stale state/public-enabled after compose-up failure"
+  pass "tunnel-on.sh and tunnel-off.sh gating, permissions, cleanup-on-failure, and safe stop verified"
+
+  local next_tag
+  for next_tag in v0.3.2 v0.3.3 v0.3.4; do
+    git -C "$work_seed" checkout main >/dev/null 2>&1
+    printf '%s\n' "${next_tag#v}" > "${work_seed}/VERSION"
+    git -C "$work_seed" add VERSION
+    git -C "$work_seed" commit -m "chore: bump version to ${next_tag#v}" >/dev/null
+    git -C "$work_seed" tag -a "$next_tag" -m "Release ${next_tag}"
+    git -C "$work_seed" push origin main "$next_tag" >/dev/null 2>&1
+    env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" "$next_tag" >/dev/null
+  done
+
+  [[ ! -e "${srv_root}/releases/v0.3.0" && ! -e "${srv_root}/releases/v0.3.1" ]] \
+    || fail "prune_old_releases failed to remove releases older than newest 3"
+  [[ -d "${srv_root}/releases/v0.3.2" && -d "${srv_root}/releases/v0.3.3" && -d "${srv_root}/releases/v0.3.4" ]] \
+    || fail "prune_old_releases removed retained newest 3 releases"
+  [[ ! -e "${stub_state}/images/ariadnev-feed-api_v0.3.0" && ! -e "${stub_state}/images/ariadnev-feed-api_v0.3.1" ]] \
+    || fail "prune_old_releases failed to remove pruned release images"
+  pass "deploy-release.sh retention keeps newest 3 releases plus deployed/previous and prunes older worktrees/images"
+
+  git -C "$work_seed" checkout main >/dev/null 2>&1
+  printf '0.3.5\n' > "${work_seed}/VERSION"
+  git -C "$work_seed" add VERSION
+  git -C "$work_seed" commit -m "chore: bump version to 0.3.5" >/dev/null
+  git -C "$work_seed" tag -a v0.3.5 -m "Release v0.3.5"
+  git -C "$work_seed" push origin main v0.3.5 >/dev/null 2>&1
+
+  if env "${rel_env[@]}" STUB_UNHEALTHY_TAG=v0.3.5 ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 \
+    bash "${HP_DIR}/deploy-release.sh" v0.3.5 >/dev/null 2>&1; then
+    fail "deploy-release.sh v0.3.5 succeeded despite unhealthy stack after switch"
+  fi
+  [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.4" ]] \
+    || fail "Post-switch auto-rollback did not restore current symlink to v0.3.4"
+  [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.4" ]] \
+    || fail "Post-switch auto-rollback did not restore deployed-tag to v0.3.4"
+  grep -Eq 'tag=v0\.3\.5 .*result=failed' "${srv_root}/state/deploy.log" \
+    || fail "Failed v0.3.5 deploy did not append result=failed entry to state/deploy.log"
+  pass "deploy-release.sh post-switch health failure triggered automatic rollback to v0.3.4"
+}
+
 run_static_tests() {
   run_static_safety_checks
   run_static_compose_checks
   run_static_backup_checks
+  run_static_release_checks
 }
 
 setup_ak_shim() {
@@ -672,6 +1218,8 @@ if sub == "run":
     child_env = os.environ.copy()
     child_env.pop(key_env, None)
     child_env.update(data.get("entries") or {})
+    if os.environ.get("AK_SHIM_USE_PATH_DOCKER") == "1" and cmd[0] == "/usr/bin/docker":
+        cmd = ["docker", *cmd[1:]]
     os.execvpe(cmd[0], cmd, child_env)
 
 sys.exit(2)
@@ -783,6 +1331,9 @@ run_host_tests() {
     fail "compose-up.sh allowed production without release context"
   fi
   pass "compose-up.sh refuses missing tag, malformed tag, and non-release production context"
+
+  bash "${HP_DIR}/preflight.sh"
+  pass "preflight.sh passed real host checks"
 
   run_host_backup_tests
 }

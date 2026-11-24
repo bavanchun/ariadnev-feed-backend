@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-hp.md
-source_sha256: e73f86bc2986c5764757529f15ec8b2ec452e6f9fe8d28a5a19007fa75b7392c
+source_sha256: 2c08363812ec34cfc78f84d096a563b3fb1aa7d9975bb1e4dfec87b5ff248798
 ---
 
 # Vận hành backend trên máy HP
@@ -47,7 +47,7 @@ Lưu lượng chỉ đi vào qua kết nối outbound của Cloudflare Tunnel tr
   - `refuse_production_teardown <project>` thoát với mã khác 0 bất cứ khi nào `<project>` là `ariadnev-feed`. `deploy/hp/rehearsal-teardown.sh` gọi hàm này trước khi dọn `ariadnev-feed-rehearsal`.
   - `require_release_context` từ chối khởi động production nếu biến `ARIADNEV_DEPLOY_CONTEXT=release` chưa được các script phát hành hoặc điều khiển tunnel thiết lập.
 - **Sao lưu và kiểm tra bản sao lưu trước mọi lần migrate**: bất cứ khi nào volume PostgreSQL đã tồn tại, phải tạo bản sao lưu định dạng custom (`pg_dump -Fc`) và kiểm tra đọc được (`pg_restore --list`) ngay trong cùng lượt chạy trước khi thực thi `--ops migrate`. Từ chối chạy migration nếu thiếu bản sao lưu đã kiểm tra trong lượt đó, và dùng migration tương thích kiểu expand-then-contract để việc rollback luôn an toàn.
-- **Kiểm soát mở công khai qua `state/public-enabled`**: `~/srv/ariadnev-feed/state/public-enabled` chỉ được tạo bởi `tunnel-on.sh` và chỉ được xóa bởi `tunnel-off.sh`. Production chỉ bật `--profile public` khi tệp đánh dấu này tồn tại, và các lệnh triển khai hay rollback đều bảo toàn trạng thái đó. Vì `docker compose start` không kèm `-f` sẽ khởi động mọi container đang có bất kể profile, việc tắt tunnel phải dừng và xóa container `cloudflared`, còn khởi động nội bộ chỉ gọi tường minh các dịch vụ private.
+- **Kiểm soát mở công khai qua `state/public-enabled`**: `~/srv/ariadnev-feed/state/public-enabled` chỉ được tạo bởi `tunnel-on.sh` và chỉ được xóa bởi `tunnel-off.sh`. Production chỉ bật `--profile public` khi tệp đánh dấu này tồn tại, và các lệnh triển khai hay rollback đều bảo toàn trạng thái đó. Vì `docker compose start` không kèm `-f` sẽ khởi động mọi container đang có bất kể profile, việc tắt tunnel phải dừng container `cloudflared`, còn khởi động nội bộ chỉ gọi tường minh các dịch vụ private.
 - **Không chạy AppHost hoặc build image trong lúc kiểm tra phát hành/triển khai**: không chạy Aspire AppHost hay build container image khi release gate hoặc deploy đang diễn ra để bảo toàn dư địa RAM trên máy.
 
 ## Bí mật
@@ -200,3 +200,75 @@ bash deploy/hp/restore.sh <dump-file> --confirm-production-restore --project ari
   systemctl --user --failed
   journalctl --user -u ariadnev-feed-backup.service -u ariadnev-feed-restore-check.service
   ```
+
+## Cập nhật lên tag mới
+
+Triển khai một release tag đã được duyệt lên production (`ariadnev-feed`) bằng `deploy-release.sh`:
+
+```bash
+# Kiểm tra chạy thử (chỉ chạy kiểm tra điều kiện tiên quyết, không thay đổi trạng thái hay container)
+bash deploy/hp/deploy-release.sh <tag> --check
+
+# Triển khai production đầy đủ
+bash deploy/hp/deploy-release.sh <tag>
+```
+
+Khi thực thi, `deploy-release.sh <tag> [--check]` bảo đảm các bước sau:
+
+1. **Khả năng truy tới từ nhánh chính**: tải các tag, xác minh `<tag>` đi tới được từ `origin/main` (từ chối các tag chưa được hợp nhất vào `main`) và xác minh mọi worktree `~/srv/ariadnev-feed/releases/<tag>` hiện có đều sạch tại commit của tag.
+2. **Kiểm tra điều kiện tiên quyết (preflight)**: chạy `deploy/hp/preflight.sh` để xác thực Docker daemon, dung lượng đĩa trống, RAM khả dụng, khóa deploy, băm thực thi đã cấp quyền (khi `ak` cung cấp), cấu hình nắp máy `logind`, các tiến trình tự ngủ (idle daemon) và trạng thái tiết kiệm pin Wi-Fi. Khi truyền `--check`, `deploy-release.sh` dừng tại đây và in kế hoạch triển khai mà không làm thay đổi thư mục phát hành, tệp trạng thái hay các container đang chạy.
+3. **Sao lưu trước khi triển khai**: bất cứ khi nào volume `pg-data` đã tồn tại, tạo và kiểm tra bản sao lưu `pre-deploy` (`deploy/hp/backup.sh --project ariadnev-feed --reason pre-deploy`) trước khi áp dụng migration.
+4. **Worktree phát hành, migration, chuyển đổi nguyên tử và thiết lập unit**: checkout `<tag>` vào một detached git worktree tại `~/srv/ariadnev-feed/releases/<tag>`, build cục bộ các image `api` và `ingestion`, chạy `--ops migrate` đồng thời ghi kết quả vào `~/srv/ariadnev-feed/state/migration-applied`, chuyển đổi nguyên tử symlink `~/srv/ariadnev-feed/current` rồi cập nhật `state/previous-tag` và `state/deployed-tag`, khởi chạy stack production qua `compose-up.sh`, đợi container khỏe mạnh, cài đặt/cập nhật systemd user unit qua `install-units.sh` và kiểm tra `/v1/health` công khai chỉ khi `~/srv/ariadnev-feed/state/public-enabled` tồn tại (tự động rollback về `previous-tag` nếu bước sau chuyển đổi thất bại).
+5. **Lưu giữ và nhật ký kiểm toán**: giữ lại **3** thư mục phát hành mới nhất dưới `~/srv/ariadnev-feed/releases/` cộng thêm bản phát hành được tham chiếu bởi `state/previous-tag` (không bao giờ xóa đích của `current` đang chạy), và ghi nối thêm một dòng duy nhất vào `~/srv/ariadnev-feed/state/deploy.log`.
+
+## Rollback
+
+Đưa production quay về bản phát hành trước đó (từ `state/previous-tag`) hoặc một release tag cụ thể còn được giữ lại:
+
+```bash
+# Rollback về state/previous-tag
+bash deploy/hp/rollback.sh
+
+# Rollback về một tag cụ thể
+bash deploy/hp/rollback.sh <tag>
+```
+
+Nếu các image container của bản phát hành đích đã bị dọn, `rollback.sh` tự động build lại chúng từ `~/srv/ariadnev-feed/releases/<tag>` trước khi chuyển lại symlink `current`, cập nhật `state/deployed-tag` và `state/previous-tag`, và khởi động lại stack (tôn trọng `state/public-enabled`).
+
+- **Quy tắc migration tương thích ngược kiểu expand-then-contract**: các migration lược đồ chiều xuôi phải luôn tương thích ngược với bản phát hành trước đó (**expand-then-contract**) để việc rollback tự động hoặc thủ công có thể chạy an toàn các tệp thực thi ứng dụng cũ trên cơ sở dữ liệu đã migrate. Nếu một migration không tương thích ngược, hãy khôi phục bản sao lưu trước khi triển khai thay vì chỉ rollback ứng dụng:
+  ```bash
+  bash deploy/hp/restore.sh <pre-deploy dump> --confirm-production-restore
+  ```
+- **Thông báo trạng thái migration**: `rollback.sh` đọc `~/srv/ariadnev-feed/state/migration-applied` và in một trong hai thông báo sau:
+  - Khi `state/migration-applied` ghi nhận đã có migration được áp dụng cho bản phát hành vừa bị rollback, `rollback.sh` cảnh báo rằng các migration chiều xuôi đã được chạy và không tự động đảo ngược, nhắc người vận hành kiểm tra tính tương thích ngược hoặc khôi phục bằng `deploy/hp/restore.sh <pre-deploy dump> --confirm-production-restore`.
+  - Khi `state/migration-applied` ghi nhận không có migration nào được áp dụng cho bản phát hành vừa bị rollback, `rollback.sh` thông báo rằng không có schema migration nào được chạy trong lượt triển khai đó.
+
+## Khởi động cùng hệ thống và giám sát
+
+Các container production và các timer sao lưu/kiểm tra khôi phục định kỳ được giám sát bởi trình quản lý systemd ở cấp người dùng (`systemd --user`):
+
+1. **Bật chế độ lingering**: bật lingering một lần cho tài khoản vận hành để `systemd --user` khởi chạy ngay khi máy chủ khởi động mà không cần đăng nhập tương tác và tiếp tục chạy sau khi đăng xuất:
+   ```bash
+   loginctl enable-linger "$USER"
+   ```
+2. **Cài đặt các unit**: chạy `deploy/hp/install-units.sh` để cài các tệp systemd user unit, tải lại `systemd --user`, và bật các service khởi động cùng máy cùng các timer:
+   ```bash
+   bash deploy/hp/install-units.sh
+   ```
+3. **`ariadnev-feed.service`**: chạy `deploy/hp/wait-docker.sh <seconds>` để thăm dò socket Docker cho tới khi Docker sẵn sàng, khởi động tường minh 6 dịch vụ private (`postgres`, `rabbitmq`, `valkey`, `otel-lgtm`, `ingestion`, `api`) (tái sử dụng các container và điểm gắn `/run/secrets/*` hiện có mà không đọc bí mật từ vault `ak` lúc khởi động máy), rồi chạy `deploy/hp/wait-healthy.sh ariadnev-feed`.
+4. **`ariadnev-feed-tunnel.service`**: quản lý container tunnel `cloudflared` sau khi `ariadnev-feed.service` đã chạy và được kiểm soát bởi `ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled`, nên tunnel chỉ tự khởi động cùng hệ thống khi trạng thái mở công khai đang bật.
+
+## Công tắc ngắt mở công khai
+
+`deploy/hp/tunnel-on.sh` và `deploy/hp/tunnel-off.sh` là hai script duy nhất sở hữu tệp `~/srv/ariadnev-feed/state/public-enabled`:
+
+```bash
+# Bật mở tunnel ra công khai
+bash deploy/hp/tunnel-on.sh
+
+# Tắt ngay việc mở tunnel ra công khai
+bash deploy/hp/tunnel-off.sh
+```
+
+- **`tunnel-on.sh`**: tạo `~/srv/ariadnev-feed/state/public-enabled`, khởi chạy `cloudflared` trong `ariadnev-feed` với `ARIADNEV_DEPLOY_CONTEXT=release`, và bật/khởi động `ariadnev-feed-tunnel.service`.
+- **`tunnel-off.sh`**: dừng container `cloudflared`, tắt và dừng `ariadnev-feed-tunnel.service`, đồng thời xóa `~/srv/ariadnev-feed/state/public-enabled` mà không xóa hay sửa đổi các container ứng dụng, dữ liệu cơ sở dữ liệu hay các Docker volume. Nhờ `state/public-enabled` đã bị xóa và `ariadnev-feed.service` chỉ khởi động tường minh 6 dịch vụ private, mọi lần triển khai, rollback và khởi động lại máy chủ sau đó không bao giờ vô tình mở lại tunnel.
