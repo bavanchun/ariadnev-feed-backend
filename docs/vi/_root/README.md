@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 3c83974174deaa11f89a02ed5a4b6919bd51f3173087e4d44ff657d36ac0f191
+source_sha256: aea1c9248d10cb9aa809be5d894f023405e2417eb88e1a99b545a45765bb9e04
 ---
 
 # Backend AriadnevFeed
@@ -62,6 +62,12 @@ Khi triển khai bằng container, các khóa cấu hình dưới đây kiểm s
 - **`GrpcListenAddress`**: địa chỉ IP mà `AriadnevFeed.Ingestion` lắng nghe cho gRPC (mặc định là loopback; listener health HTTP luôn giữ trên loopback). Chuỗi IP không hợp lệ sẽ làm dịch vụ dừng khi khởi động.
 - **`AllowedHosts`**: bộ lọc `Host` chuẩn của ASP.NET Core; cần bao gồm tên miền công khai của API cùng với `localhost` để probe sẵn sàng truy cập được `/v1/health/ready`, trong khi các header `Host` lạ nhận mã `400`.
 - **`ManagementPort`** và **`ManagementHost`**: gắn listener quản trị nội bộ của API (nơi phục vụ `/v1/health/ready`). Luôn giữ listener quản trị tách khỏi mạng công khai.
+- **`SecretsDirectory`**: biến môi trường / cấu hình tùy chọn trỏ tới thư mục key-per-file (tên tệp ánh xạ `__` thành `:`). Khi được đặt trên bất kỳ host nào, nguồn key-per-file được thêm ở cuối chuỗi cấu hình để tệp secret ghi đè các nguồn trước đó; thư mục không tồn tại sẽ làm dịch vụ dừng khi khởi động.
+- **`Identity:SigningCertificates`**, **`Identity:EncryptionCertificates`** và **`Identity:DataProtectionCertificates`**: danh sách có thứ tự các mục chứng chỉ PKCS#12 (`Path` hoặc `Pkcs12Base64`, kèm `Password`). Mục `0` là chứng chỉ hiện hành (`current`, bắt buộc ngoài môi trường `Development` và được kiểm tra còn hạn sử dụng khi khởi động), và mục tùy chọn `1` là chứng chỉ trước đó (`previous`) để gối đầu khi xoay vòng. Các khóa đơn lẻ cũ `Identity:SigningCertificate` và `Identity:EncryptionCertificate` vẫn được hỗ trợ làm dự phòng cho mục `0`. Data Protection mã hóa khóa mới bằng `Identity:DataProtectionCertificates:0` và chấp nhận mọi chứng chỉ Data Protection được liệt kê khi giải mã khóa cũ.
+- **Thứ tự xoay chứng chỉ**:
+  1. Thêm chứng chỉ mới vào vị trí `previous` (`1`) cùng với chứng chỉ hiện hành (`0`) rồi triển khai để mọi host đang chạy cùng chấp nhận cả hai.
+  2. Hoán đổi chứng chỉ mới sang vị trí `current` (`0`) và giữ chứng chỉ cũ ở `previous` (`1`).
+  3. Gỡ bỏ chứng chỉ cũ chỉ sau khi hết thời hạn refresh token (14 ngày) đối với chứng chỉ mã hóa, sau khi hết thời hạn ID token cộng thêm thời gian cache JWKS đối với chứng chỉ ký, và sau khi các khóa Data Protection mã hóa bằng chứng chỉ cũ đã hết hạn/xoay vòng.
 
 ## Kiểm tra
 

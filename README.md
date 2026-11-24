@@ -57,6 +57,12 @@ Containerized deployments configure proxy trust, internal listeners, and host fi
 - **`GrpcListenAddress`**: IP address on which `AriadnevFeed.Ingestion` binds its gRPC listener (defaults to loopback; the HTTP health listener always remains on loopback). Invalid IP strings fail start-up.
 - **`AllowedHosts`**: standard ASP.NET Core host filter; include the public API hostname together with `localhost` so the readiness probe reaches `/v1/health/ready` while unknown `Host` headers receive `400`.
 - **`ManagementPort`** and **`ManagementHost`**: bind the API's internal management listener (where `/v1/health/ready` is served). Keep the management listener off public networks.
+- **`SecretsDirectory`**: optional environment variable / setting pointing to a key-per-file directory (filenames map `__` to `:`). When set on either host, the key-per-file source is appended last so secret files override earlier configuration sources; a missing directory fails start-up.
+- **`Identity:SigningCertificates`**, **`Identity:EncryptionCertificates`**, and **`Identity:DataProtectionCertificates`**: ordered lists of PKCS#12 entries (`Path` or `Pkcs12Base64`, plus `Password`). Entry `0` is the active current certificate (required outside `Development` and verified to be within its validity period at start-up), and optional entry `1` is the previous certificate for overlap during rotation. Legacy single-certificate `Identity:SigningCertificate` and `Identity:EncryptionCertificate` keys remain supported as entry `0` fallbacks. Data Protection encrypts new keys with `Identity:DataProtectionCertificates:0` and accepts all listed Data Protection certificates when unprotecting keys.
+- **Certificate rollover order**:
+  1. Add the new certificate as `previous` (`1`) alongside the current certificate (`0`) and deploy so every running host accepts both.
+  2. Swap the new certificate to `current` (`0`) while keeping the old certificate as `previous` (`1`).
+  3. Remove the old certificate only after the refresh-token lifetime (14 days) has passed for encryption, after the ID-token lifetime plus JWKS caching has passed for signing, and after Data Protection keys encrypted under the old certificate have expired/rotated.
 
 ## Verify
 

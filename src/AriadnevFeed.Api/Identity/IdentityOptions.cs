@@ -28,6 +28,12 @@ public sealed class IdentityOptions
 
     public CertificateOptions EncryptionCertificate { get; set; } = new();
 
+    public IList<CertificateOptions> SigningCertificates { get; } = [];
+
+    public IList<CertificateOptions> EncryptionCertificates { get; } = [];
+
+    public IList<CertificateOptions> DataProtectionCertificates { get; } = [];
+
     public sealed class ClientsOptions
     {
         public WebClientOptions Web { get; set; } = new();
@@ -70,6 +76,16 @@ public sealed class IdentityOptions
     {
         public string? Path { get; set; }
 
+        public string? Pkcs12Base64 { get; set; }
+
         public string? Password { get; set; }
+
+        public bool HasSource =>
+            !string.IsNullOrWhiteSpace(Path) ||
+            !string.IsNullOrWhiteSpace(Pkcs12Base64);
+
+        public bool IsEmpty =>
+            !HasSource &&
+            string.IsNullOrWhiteSpace(Password);
     }
 }

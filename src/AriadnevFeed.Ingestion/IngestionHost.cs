@@ -45,6 +45,7 @@ public static class IngestionHost
             }
         });
         configure?.Invoke(builder);
+        builder.AddSecretsDirectory();
         _ = ResolveGrpcListenAddress(builder.Configuration);
         var app = builder.Build();
         app.MapHealthEndpoints();
