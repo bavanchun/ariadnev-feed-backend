@@ -311,10 +311,12 @@ public sealed class ProductionHostingTests(PlatformContainers platform) : IClass
                 ["ManagementHost"] = "127.0.0.1",
                 ["AllowedHosts"] = allowedHosts,
                 ["Identity:Issuer"] = ExpectedIssuer,
-                ["Identity:SigningCertificate:Path"] = certificates.SigningPath,
-                ["Identity:SigningCertificate:Password"] = certificates.Password,
-                ["Identity:EncryptionCertificate:Path"] = certificates.EncryptionPath,
-                ["Identity:EncryptionCertificate:Password"] = certificates.Password,
+                ["Identity:SigningCertificates:0:Path"] = certificates.SigningPath,
+                ["Identity:SigningCertificates:0:Password"] = certificates.Password,
+                ["Identity:EncryptionCertificates:0:Path"] = certificates.EncryptionPath,
+                ["Identity:EncryptionCertificates:0:Password"] = certificates.Password,
+                ["Identity:DataProtectionCertificates:0:Path"] = certificates.DataProtectionPath,
+                ["Identity:DataProtectionCertificates:0:Password"] = certificates.Password,
                 ["Identity:Clients:Web:ClientSecret"] = "test-prod-web-secret",
             };
 
@@ -326,7 +328,11 @@ public sealed class ProductionHostingTests(PlatformContainers platform) : IClass
             var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Production");
-                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+                foreach (var pair in settings)
+                {
+                    builder.UseSetting(pair.Key, pair.Value);
+                }
+
                 builder.ConfigureServices(services =>
                     services.AddSingleton<IStartupFilter>(new RequestContextProbeStartupFilter()));
             });
@@ -370,17 +376,25 @@ public sealed class ProductionHostingTests(PlatformContainers platform) : IClass
     {
         private readonly string _directory;
 
-        private EphemeralProductionCertificates(string directory, string signingPath, string encryptionPath, string password)
+        private EphemeralProductionCertificates(
+            string directory,
+            string signingPath,
+            string encryptionPath,
+            string dataProtectionPath,
+            string password)
         {
             _directory = directory;
             SigningPath = signingPath;
             EncryptionPath = encryptionPath;
+            DataProtectionPath = dataProtectionPath;
             Password = password;
         }
 
         public string SigningPath { get; }
 
         public string EncryptionPath { get; }
+
+        public string DataProtectionPath { get; }
 
         public string Password { get; }
 
@@ -391,11 +405,13 @@ public sealed class ProductionHostingTests(PlatformContainers platform) : IClass
             var password = Guid.NewGuid().ToString("N");
             var signingPath = Path.Combine(directory, "signing.pfx");
             var encryptionPath = Path.Combine(directory, "encryption.pfx");
+            var dataProtectionPath = Path.Combine(directory, "dp.pfx");
 
             WriteSelfSignedCertificate(signingPath, "CN=AriadnevFeed Test Signing", X509KeyUsageFlags.DigitalSignature, password);
             WriteSelfSignedCertificate(encryptionPath, "CN=AriadnevFeed Test Encryption", X509KeyUsageFlags.KeyEncipherment, password);
+            WriteSelfSignedCertificate(dataProtectionPath, "CN=AriadnevFeed Test Data Protection", X509KeyUsageFlags.KeyEncipherment, password);
 
-            return new EphemeralProductionCertificates(directory, signingPath, encryptionPath, password);
+            return new EphemeralProductionCertificates(directory, signingPath, encryptionPath, dataProtectionPath, password);
         }
 
         private static void WriteSelfSignedCertificate(string path, string subject, X509KeyUsageFlags usage, string password)

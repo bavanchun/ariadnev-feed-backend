@@ -20,6 +20,9 @@ public static class ServiceDefaultsExtensions
 
     public static void AddServiceDefaults(this IHostApplicationBuilder builder)
     {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        builder.AddSecretsDirectory();
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<ReadinessReportCache>();
         builder.Services.AddHealthChecks();

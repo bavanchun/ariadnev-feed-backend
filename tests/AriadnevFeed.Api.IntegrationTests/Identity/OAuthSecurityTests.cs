@@ -287,6 +287,7 @@ public sealed class OAuthSecurityTests(PlatformContainers platform) : IClassFixt
             var password = Guid.NewGuid().ToString("N");
             var signingPath = WriteTestPkcs12Certificate(certDir, "signing.pfx", "CN=Test Signing", X509KeyUsageFlags.DigitalSignature, password);
             var encryptionPath = WriteTestPkcs12Certificate(certDir, "encryption.pfx", "CN=Test Encryption", X509KeyUsageFlags.KeyEncipherment, password);
+            var dataProtectionPath = WriteTestPkcs12Certificate(certDir, "dp.pfx", "CN=Test Data Protection", X509KeyUsageFlags.KeyEncipherment, password);
 
             var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
             {
@@ -295,13 +296,18 @@ public sealed class OAuthSecurityTests(PlatformContainers platform) : IClassFixt
                 ["Identity:SigningCertificate:Password"] = password,
                 ["Identity:EncryptionCertificate:Path"] = encryptionPath,
                 ["Identity:EncryptionCertificate:Password"] = password,
+                ["Identity:DataProtectionCertificates:0:Path"] = dataProtectionPath,
+                ["Identity:DataProtectionCertificates:0:Password"] = password,
                 ["Identity:Clients:Web:ClientSecret"] = "prod-test-" + Guid.NewGuid().ToString("N"),
             };
 
             await using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
             {
                 host.UseEnvironment(Environments.Production);
-                host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+                foreach (var pair in settings)
+                {
+                    host.UseSetting(pair.Key, pair.Value);
+                }
             });
 
             using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
