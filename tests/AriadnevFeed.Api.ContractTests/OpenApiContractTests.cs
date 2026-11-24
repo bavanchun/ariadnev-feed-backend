@@ -90,6 +90,51 @@ public sealed class OpenApiContractTests
     }
 
     [Fact]
+    public async Task AllApiOperationsDeclareRateLimitHeadersAndTooManyRequestsResponse()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = RepositoryRoot.Find();
+        var committed = await File.ReadAllBytesAsync(Path.Combine(root, "api", "openapi", "v1.json"), token);
+        using var document = JsonDocument.Parse(committed);
+
+        var paths = document.RootElement.GetProperty("paths");
+        foreach (var path in new[] { "/v1", "/v1/feed/items", "/v1/feed/items/{id}", "/v1/me" })
+        {
+            var responses = paths.GetProperty(path).GetProperty("get").GetProperty("responses");
+            AssertRateLimitHeaders(responses.GetProperty("200"));
+            if (responses.TryGetProperty("304", out var notModified))
+            {
+                AssertRateLimitHeaders(notModified);
+            }
+
+            var tooManyRequests = responses.GetProperty("429");
+            Assert.False(string.IsNullOrWhiteSpace(tooManyRequests.GetProperty("description").GetString()));
+            var problemSchema = tooManyRequests.GetProperty("content")
+                .GetProperty("application/problem+json")
+                .GetProperty("schema")
+                .GetProperty("$ref")
+                .GetString();
+            Assert.Equal("#/components/schemas/ProblemDetails", problemSchema);
+            AssertRateLimitHeaders(tooManyRequests);
+
+            var retryAfter = tooManyRequests.GetProperty("headers").GetProperty("Retry-After");
+            Assert.False(string.IsNullOrWhiteSpace(retryAfter.GetProperty("description").GetString()));
+            Assert.Equal("integer", retryAfter.GetProperty("schema").GetProperty("type").GetString());
+        }
+    }
+
+    private static void AssertRateLimitHeaders(JsonElement response)
+    {
+        var headers = response.GetProperty("headers");
+        foreach (var headerName in new[] { "RateLimit-Policy", "RateLimit" })
+        {
+            var header = headers.GetProperty(headerName);
+            Assert.False(string.IsNullOrWhiteSpace(header.GetProperty("description").GetString()));
+            Assert.Equal("string", header.GetProperty("schema").GetProperty("type").GetString());
+        }
+    }
+
+    [Fact]
     public async Task RootResponseHasSelfLink()
     {
         var token = TestContext.Current.CancellationToken;

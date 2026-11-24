@@ -19,6 +19,7 @@ builder.Services.AddPlatform();
 builder.Services.AddFeedModule();
 builder.Services.AddApiIdentity(builder.Configuration, builder.Environment);
 builder.Services.AddProblemDetails();
+builder.Services.AddApiRateLimiting(builder.Configuration);
 builder.Services.AddOpenApi("v1", options => options.AddHalSchemas());
 builder.Services.AddGrpcClient<IngestionStatus.IngestionStatusClient>(options =>
     options.Address = new Uri("http://_grpc.ingestion"));
@@ -75,7 +76,9 @@ if (managementPort is > 0 and <= 65535)
 
 app.UseConfiguredForwardedHeaders();
 app.UseExceptionHandler();
+app.UseChallengeCacheHeaders();
 app.UseStatusCodePages();
+app.UseApiRateLimiting();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapHealthEndpoints();
@@ -90,7 +93,11 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference("/v1/reference", options => options.WithOpenApiRoutePattern("/v1/openapi/{documentName}.json"));
 }
 
-var versions = app.MapGroup("/v1");
+var versions = app.MapGroup("/v1")
+    .WithMetadata(new ProducesResponseTypeMetadata(
+        StatusCodes.Status429TooManyRequests,
+        typeof(Microsoft.AspNetCore.Mvc.ProblemDetails),
+        [Problems.MediaType]));
 versions.MapGet(string.Empty, RootEndpoint.Get)
     .WithName(RootEndpoint.RouteName)
     .WithSummary("Root resource")
