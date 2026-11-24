@@ -2,9 +2,14 @@ name: Backend CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [develop, main]
   push:
     branches: [develop, main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -14,14 +19,16 @@ env:
 
 jobs:
   policy:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     permissions:
       contents: read
-    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@947b87381490ea620bd745d8783751f0f1d468f8
+    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@77a8ee8e664d7f273b8ce192993ef2c953f875e6
     with:
       repo-kind: dotnet
 
   build:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -46,7 +53,8 @@ jobs:
           dotnet test --project tests/AriadnevFeed.ArchitectureTests --no-build --no-restore
 
   integration:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -62,7 +70,8 @@ jobs:
       - run: dotnet test --project tests/AriadnevFeed.Ingestion.IntegrationTests --no-restore
 
   contract:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -104,7 +113,8 @@ jobs:
             lint api/openapi/v1.json
 
   licences:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -120,9 +130,9 @@ jobs:
       - run: bash tools/check-licences.sh
 
   required:
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     needs: [policy, build, integration, contract, licences]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, ariadnev]
     timeout-minutes: 5
     permissions: {}
     steps:
