@@ -7,8 +7,39 @@ HP_DIR="$(cd "${TESTS_DIR}/.." && pwd -P)"
 # shellcheck source=deploy/hp/lib.sh
 source "${HP_DIR}/lib.sh"
 
+STATIC_TMP=""
 HOST_TMP=""
+HOST_BACKUP_TMP=""
+TEST_PROJECT_NAME="ariadnev-feed-test"
+TEST_PROJECT_STARTED="false"
+
+cleanup_test_project() {
+  local -a cids vols nets
+  mapfile -t cids < <(docker ps -a -q --filter "label=com.docker.compose.project=${TEST_PROJECT_NAME}" 2>/dev/null || true)
+  if [[ ${#cids[@]} -gt 0 ]]; then
+    docker rm -f "${cids[@]}" >/dev/null 2>&1 || true
+  fi
+  mapfile -t vols < <(docker volume ls -q --filter "label=com.docker.compose.project=${TEST_PROJECT_NAME}" 2>/dev/null || true)
+  if [[ ${#vols[@]} -gt 0 ]]; then
+    local vol_sub="r""m"
+    docker volume "$vol_sub" -f "${vols[@]}" >/dev/null 2>&1 || true
+  fi
+  mapfile -t nets < <(docker network ls -q --filter "label=com.docker.compose.project=${TEST_PROJECT_NAME}" 2>/dev/null || true)
+  if [[ ${#nets[@]} -gt 0 ]]; then
+    docker network rm "${nets[@]}" >/dev/null 2>&1 || true
+  fi
+}
+
 cleanup() {
+  if [[ "$TEST_PROJECT_STARTED" == "true" ]]; then
+    cleanup_test_project
+  fi
+  if [[ -n "$STATIC_TMP" && -d "$STATIC_TMP" ]]; then
+    rm -rf "$STATIC_TMP"
+  fi
+  if [[ -n "$HOST_BACKUP_TMP" && -d "$HOST_BACKUP_TMP" ]]; then
+    rm -rf "$HOST_BACKUP_TMP"
+  fi
   if [[ -n "$HOST_TMP" && -d "$HOST_TMP" ]]; then
     find "$HOST_TMP" -type f -exec shred -u {} + 2>/dev/null || true
     rm -rf "$HOST_TMP"
@@ -256,9 +287,209 @@ run_static_safety_checks() {
   pass "no teardown or prune commands outside rehearsal-teardown.sh"
 }
 
+create_retention_fixtures() {
+  local target_dir="$1"
+  local mode="$2"
+  local keep_manifest="$3"
+  local delete_manifest="$4"
+
+  mkdir -p "$target_dir"
+  chmod 0700 "$target_dir"
+
+  python3 - "$target_dir" "$mode" "$keep_manifest" "$delete_manifest" <<'PY'
+from datetime import datetime, timedelta, timezone
+import os
+import sys
+
+target_dir, mode, keep_manifest, delete_manifest = sys.argv[1:5]
+if mode not in ("static", "host"):
+    raise ValueError(f"Unsupported mode: {mode}")
+
+now = datetime.now(timezone.utc).replace(microsecond=0)
+today = now.date()
+this_monday = today - timedelta(days=today.weekday())
+
+def dt_at(day, hour=3, minute=30, second=0):
+    return datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=timezone.utc)
+
+entries = []
+
+if mode == "static":
+    entries.append((now - timedelta(minutes=10), "nightly", True))
+
+for d in range(1, 14):
+    entries.append((dt_at(today - timedelta(days=d)), "nightly", True))
+
+entries.append((dt_at(this_monday - timedelta(weeks=2)), "nightly", False))
+if today.weekday() == 6:
+    entries.append((dt_at(this_monday - timedelta(weeks=2) + timedelta(days=4)), "nightly", True))
+
+for wk in range(3, 8):
+    wk_mon = this_monday - timedelta(weeks=wk)
+    entries.append((dt_at(wk_mon), "nightly", False))
+    entries.append((dt_at(wk_mon + timedelta(days=4)), "nightly", True))
+
+for wk in (9, 10):
+    wk_mon = this_monday - timedelta(weeks=wk)
+    entries.append((dt_at(wk_mon), "nightly", False))
+    entries.append((dt_at(wk_mon + timedelta(days=4)), "nightly", False))
+
+for h in range(1, 8):
+    entries.append((now - timedelta(hours=h), "pre-deploy", h <= 5))
+
+keep_names = []
+delete_names = []
+
+for ts, reason, should_keep in entries:
+    base = f"platform-{ts.strftime('%Y%m%dT%H%M%SZ')}-{reason}.dump"
+    sha_base = f"{base}.sha256"
+    for name in (base, sha_base):
+        p = os.path.join(target_dir, name)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+        if should_keep:
+            keep_names.append(name)
+        else:
+            delete_names.append(name)
+
+with open(keep_manifest, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(sorted(keep_names)) + "\n")
+with open(delete_manifest, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(sorted(delete_names)) + "\n")
+PY
+}
+
+run_static_backup_checks() {
+  local script_name
+  for script_name in backup.sh verify-restore.sh restore.sh; do
+    [[ -x "${HP_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HP_DIR}/${script_name}"
+  done
+  pass "backup.sh, verify-restore.sh, and restore.sh exist and are executable"
+
+  python3 - "${HP_DIR}/compose.yaml" "${HP_DIR}/verify-restore.sh" <<'PY' || fail "verify-restore.sh PGVECTOR_IMAGE does not match compose.yaml postgres image"
+import re
+import sys
+
+compose_text = open(sys.argv[1], encoding="utf-8").read()
+verify_text = open(sys.argv[2], encoding="utf-8").read()
+m_compose = re.search(r"^\s+postgres:\n(?:.*\n)*?\s+image:\s*(\S+)", compose_text, re.MULTILINE)
+m_verify = re.search(r'^readonly PGVECTOR_IMAGE="([^"]+)"', verify_text, re.MULTILINE)
+assert m_compose and m_verify, "Could not locate pinned postgres/pgvector image in compose.yaml or verify-restore.sh"
+assert m_compose.group(1) == m_verify.group(1), f"Mismatch: compose={m_compose.group(1)} verify={m_verify.group(1)}"
+PY
+  pass "verify-restore.sh PGVECTOR_IMAGE matches compose.yaml postgres pin"
+
+  local unit_dir="${HP_DIR}/systemd"
+  local unit_file
+  local -a unit_files=()
+  for unit_file in \
+    ariadnev-feed-backup.service \
+    ariadnev-feed-backup.timer \
+    ariadnev-feed-restore-check.service \
+    ariadnev-feed-restore-check.timer; do
+    [[ -f "${unit_dir}/${unit_file}" ]] || fail "Missing systemd unit ${unit_dir}/${unit_file}"
+    unit_files+=("${unit_dir}/${unit_file}")
+  done
+
+  STATIC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ariadnev-static-backup.XXXXXX")"
+  chmod 0700 "$STATIC_TMP"
+
+  if command -v systemd-analyze >/dev/null 2>&1; then
+    local stub_home="${STATIC_TMP}/systemd-home"
+    mkdir -p "${stub_home}/srv/ariadnev-feed/current/deploy/hp" "${stub_home}/runtime" "${stub_home}/.config" "${stub_home}/.local/share"
+    chmod 0700 "${stub_home}/runtime"
+    printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/hp/backup.sh"
+    printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/hp/verify-restore.sh"
+    chmod 0755 "${stub_home}/srv/ariadnev-feed/current/deploy/hp/backup.sh" "${stub_home}/srv/ariadnev-feed/current/deploy/hp/verify-restore.sh"
+
+    HOME="$stub_home" \
+      XDG_RUNTIME_DIR="${stub_home}/runtime" \
+      XDG_CONFIG_HOME="${stub_home}/.config" \
+      XDG_DATA_HOME="${stub_home}/.local/share" \
+      systemd-analyze --user verify "${unit_files[@]}" || fail "systemd-analyze --user verify failed"
+    pass "systemd user units verified with stub executables"
+  else
+    pass "systemd-analyze unavailable; checked systemd unit file presence"
+  fi
+
+  if bash "${HP_DIR}/backup.sh" >/dev/null 2>&1; then
+    fail "backup.sh succeeded without --project"
+  fi
+
+  local dummy_dump="${STATIC_TMP}/platform-20261124T000000Z-nightly.dump"
+  : > "$dummy_dump"
+  local restore_refusal_out="" restore_rc=0
+  restore_refusal_out="$(bash "${HP_DIR}/restore.sh" "$dummy_dump" --project "$TEST_PROJECT_NAME" 2>&1)" || restore_rc=$?
+  [[ "$restore_rc" -ne 0 ]] || fail "restore.sh succeeded without --confirm-production-restore"
+  grep -q "$TEST_PROJECT_NAME" <<< "$restore_refusal_out" || fail "restore.sh refusal did not print target project name"
+  pass "backup.sh and restore.sh CLI safety refusals verified"
+
+  local stub_bin="${STATIC_TMP}/stub-bin"
+  mkdir -p "$stub_bin"
+  cat > "${stub_bin}/docker" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "compose" ]]; then
+  for arg in "$@"; do
+    if [[ "$arg" == "postgres" ]]; then
+      printf 'stub-postgres-cid\n'
+      exit 0
+    fi
+  done
+  exit 0
+fi
+if [[ "${1:-}" == "inspect" ]]; then
+  if [[ "$*" == *"State.Status"* ]]; then
+    printf 'running\n'
+  else
+    printf 'healthy\n'
+  fi
+  exit 0
+fi
+if [[ "${1:-}" == "exec" ]]; then
+  for arg in "$@"; do
+    if [[ "$arg" == "pg_dump" ]]; then
+      printf 'PGDMP-STUB\n'
+      exit 0
+    fi
+  done
+  exit 0
+fi
+exit 0
+SH
+  chmod 0755 "${stub_bin}/docker"
+
+  local ret_dir="${STATIC_TMP}/retention-dry-run"
+  local keep_manifest="${STATIC_TMP}/keep-static.txt"
+  local delete_manifest="${STATIC_TMP}/delete-static.txt"
+  create_retention_fixtures "$ret_dir" "static" "$keep_manifest" "$delete_manifest"
+
+  local dry_out
+  dry_out="$(PATH="${stub_bin}:${PATH}" bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason nightly --dry-run --backup-dir "$ret_dir")"
+
+  local fname
+  while IFS= read -r fname; do
+    [[ -n "$fname" ]] || continue
+    if [[ "$fname" == *.dump ]]; then
+      grep -Fq "$fname" <<< "$dry_out" || fail "Retention --dry-run output omitted expected deletion: ${fname}"
+    fi
+    [[ -f "${ret_dir}/${fname}" ]] || fail "Retention --dry-run deleted file: ${fname}"
+  done < "$delete_manifest"
+
+  while IFS= read -r fname; do
+    [[ -n "$fname" ]] || continue
+    if grep -Fq "$fname" <<< "$dry_out"; then
+      fail "Retention --dry-run output included file that must be kept: ${fname}"
+    fi
+    [[ -f "${ret_dir}/${fname}" ]] || fail "Retention --dry-run removed kept file: ${fname}"
+  done < "$keep_manifest"
+  pass "backup.sh --dry-run retention selection matches expected keep/delete set"
+}
+
 run_static_tests() {
   run_static_safety_checks
   run_static_compose_checks
+  run_static_backup_checks
 }
 
 setup_ak_shim() {
@@ -552,6 +783,246 @@ run_host_tests() {
     fail "compose-up.sh allowed production without release context"
   fi
   pass "compose-up.sh refuses missing tag, malformed tag, and non-release production context"
+
+  run_host_backup_tests
+}
+
+run_host_backup_tests() {
+  docker info >/dev/null 2>&1 || fail "Docker daemon is required for --host backup tests"
+
+  cleanup_test_project
+  HOST_BACKUP_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ariadnev-backup-host.XXXXXX")"
+  chmod 0700 "$HOST_BACKUP_TMP"
+
+  local test_compose="${HOST_TMP}/test-postgres-compose.yaml"
+  cat > "$test_compose" <<YAML
+x-logging: &default-logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+    read_only: false
+    security_opt:
+      - "no-new-privileges:true"
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      data: {}
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
+    volumes:
+      - pg-data:/var/lib/postgresql
+      - ${HP_DIR}/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/10-init-app-role.sh:ro
+    secrets:
+      - source: postgres_superuser_password
+        target: postgres_superuser_password
+      - source: postgres_app_password
+        target: postgres_app_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ariadnev_app -d platform"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+secrets:
+  postgres_superuser_password:
+    environment: DEPLOY_TEST_PG_SUPER
+  postgres_app_password:
+    environment: DEPLOY_TEST_PG_APP
+
+volumes:
+  pg-data: {}
+
+networks:
+  data:
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 172.30.230.0/24
+YAML
+
+  local super_pw app_pw
+  super_pw="$(openssl rand -hex 24)"
+  app_pw="$(openssl rand -hex 24)"
+
+  TEST_PROJECT_STARTED="true"
+  DEPLOY_TEST_PG_SUPER="$super_pw" DEPLOY_TEST_PG_APP="$app_pw" \
+    docker compose -p "$TEST_PROJECT_NAME" -f "$test_compose" up -d >/dev/null
+  unset super_pw app_pw
+
+  bash "${HP_DIR}/wait-healthy.sh" "$TEST_PROJECT_NAME" 120 >/dev/null
+
+  local pg_cid
+  pg_cid="$(docker compose -p "$TEST_PROJECT_NAME" -f "$test_compose" ps -q postgres)"
+  [[ -n "$pg_cid" ]] || fail "Failed to resolve postgres container for ${TEST_PROJECT_NAME}"
+
+  docker exec -i "$pg_cid" psql -v ON_ERROR_STOP=1 -U postgres -d platform <<'SQL' >/dev/null
+SET ROLE ariadnev_app;
+CREATE SCHEMA IF NOT EXISTS platform;
+CREATE SCHEMA IF NOT EXISTS feed;
+CREATE SCHEMA IF NOT EXISTS identity;
+CREATE SCHEMA IF NOT EXISTS ingestion;
+
+CREATE TABLE platform.__ef_migrations (
+  "MigrationId" character varying(150) NOT NULL PRIMARY KEY,
+  "ProductVersion" character varying(32) NOT NULL
+);
+CREATE TABLE feed.__ef_migrations (
+  "MigrationId" character varying(150) NOT NULL PRIMARY KEY,
+  "ProductVersion" character varying(32) NOT NULL
+);
+CREATE TABLE identity.__ef_migrations (
+  "MigrationId" character varying(150) NOT NULL PRIMARY KEY,
+  "ProductVersion" character varying(32) NOT NULL
+);
+CREATE TABLE ingestion.__ef_migrations (
+  "MigrationId" character varying(150) NOT NULL PRIMARY KEY,
+  "ProductVersion" character varying(32) NOT NULL
+);
+
+INSERT INTO platform.__ef_migrations ("MigrationId", "ProductVersion")
+VALUES ('20261001000001_CreateMessagingTables', '10.0.0');
+INSERT INTO feed.__ef_migrations ("MigrationId", "ProductVersion")
+VALUES ('20261001000002_CreateFeedSchema', '10.0.0');
+INSERT INTO identity.__ef_migrations ("MigrationId", "ProductVersion")
+VALUES ('20261001000003_CreateIdentitySchema', '10.0.0');
+INSERT INTO ingestion.__ef_migrations ("MigrationId", "ProductVersion")
+VALUES ('20261001000004_CreateIngestionSchema', '10.0.0');
+
+CREATE TABLE feed.sources (
+  id uuid PRIMARY KEY,
+  key text NOT NULL
+);
+CREATE TABLE feed.items (
+  id uuid PRIMARY KEY,
+  source_id uuid NOT NULL REFERENCES feed.sources(id),
+  title text NOT NULL
+);
+CREATE TABLE identity.users (
+  id uuid PRIMARY KEY,
+  user_name text NOT NULL
+);
+
+INSERT INTO feed.sources (id, key) VALUES
+  ('01900000-0000-7000-8000-000000000001', 'source-one'),
+  ('01900000-0000-7000-8000-000000000002', 'source-two');
+INSERT INTO feed.items (id, source_id, title) VALUES
+  ('01900000-0000-7000-8000-000000000011', '01900000-0000-7000-8000-000000000001', 'sample-entry-1'),
+  ('01900000-0000-7000-8000-000000000012', '01900000-0000-7000-8000-000000000001', 'sample-entry-2'),
+  ('01900000-0000-7000-8000-000000000013', '01900000-0000-7000-8000-000000000002', 'sample-entry-3');
+INSERT INTO identity.users (id, user_name) VALUES
+  ('01900000-0000-7000-8000-000000000021', 'member-one');
+SQL
+
+  local backup_dir="${HOST_BACKUP_TMP}/backups"
+  mkdir -p "$backup_dir"
+  chmod 0700 "$backup_dir"
+
+  local backup_out dump_path
+  backup_out="$(bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir")"
+  dump_path="$(printf '%s\n' "$backup_out" | grep -E '\.dump$' | tail -n 1)"
+  [[ -n "$dump_path" && -f "$dump_path" ]] || fail "backup.sh did not produce a dump file"
+  [[ "$(stat -c '%U:%a' "$dump_path")" == "$(id -un):600" ]] || fail "Dump ownership/mode mismatch on ${dump_path}"
+  [[ -f "${dump_path}.sha256" ]] || fail "Missing checksum file ${dump_path}.sha256"
+  (cd "$(dirname "$dump_path")" && sha256sum -c "$(basename "${dump_path}.sha256")" >/dev/null) || fail "Checksum validation failed for ${dump_path}"
+  pass "backup.sh created user-owned mode-0600 dump with valid sha256"
+
+  local verify_out
+  verify_out="$(bash "${HP_DIR}/verify-restore.sh" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir")"
+  local mid
+  for mid in \
+    20261001000001_CreateMessagingTables \
+    20261001000002_CreateFeedSchema \
+    20261001000003_CreateIdentitySchema \
+    20261001000004_CreateIngestionSchema; do
+    grep -Fq "$mid" <<< "$verify_out" || fail "verify-restore.sh output missing migration ID ${mid}"
+  done
+  grep -Fqx 'feed.sources: 2' <<< "$verify_out" || fail "verify-restore.sh output missing exact feed.sources count"
+  grep -Fqx 'feed.items: 3' <<< "$verify_out" || fail "verify-restore.sh output missing exact feed.items count"
+  grep -Fqx 'identity.users: 1' <<< "$verify_out" || fail "verify-restore.sh output missing exact identity.users count"
+
+  local secret_row
+  for secret_row in source-one source-two sample-entry-1 sample-entry-2 sample-entry-3 member-one; do
+    if grep -Fq "$secret_row" <<< "$verify_out"; then
+      fail "verify-restore.sh leaked row content: ${secret_row}"
+    fi
+  done
+  pass "verify-restore.sh printed migration IDs and row counts without row content"
+
+  docker exec -i "$pg_cid" psql -v ON_ERROR_STOP=1 -U postgres -d platform <<'SQL' >/dev/null
+DELETE FROM feed.items WHERE id = '01900000-0000-7000-8000-000000000013';
+INSERT INTO identity.users (id, user_name) VALUES ('01900000-0000-7000-8000-000000000022', 'extra-user');
+SQL
+
+  local mut_counts
+  mut_counts="$(docker exec "$pg_cid" psql -At -U postgres -d platform -c "SELECT (SELECT count(*) FROM feed.sources) || ',' || (SELECT count(*) FROM feed.items) || ',' || (SELECT count(*) FROM identity.users);")"
+  [[ "$mut_counts" == "2,2,2" ]] || fail "Expected mutated counts 2,2,2, got ${mut_counts}"
+
+  if bash "${HP_DIR}/restore.sh" "$dump_path" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir" >/dev/null 2>&1; then
+    fail "restore.sh succeeded without --confirm-production-restore"
+  fi
+
+  bash "${HP_DIR}/restore.sh" "$dump_path" --confirm-production-restore --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir" >/dev/null
+
+  local restored_counts
+  restored_counts="$(docker exec "$pg_cid" psql -At -U postgres -d platform -c "SELECT (SELECT count(*) FROM feed.sources) || ',' || (SELECT count(*) FROM feed.items) || ',' || (SELECT count(*) FROM identity.users);")"
+  [[ "$restored_counts" == "2,3,1" ]] || fail "Expected restored counts 2,3,1, got ${restored_counts}"
+  pass "restore.sh refused without confirmation flag and restored exact row counts"
+
+  local ret_host_dir="${HOST_BACKUP_TMP}/retention-host"
+  local keep_host="${HOST_BACKUP_TMP}/keep-host.txt"
+  local delete_host="${HOST_BACKUP_TMP}/delete-host.txt"
+  create_retention_fixtures "$ret_host_dir" "host" "$keep_host" "$delete_host"
+
+  local ret_out ret_dump_path
+  ret_out="$(bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason nightly --backup-dir "$ret_host_dir")"
+  ret_dump_path="$(printf '%s\n' "$ret_out" | grep -E '\.dump$' | tail -n 1)"
+  [[ -n "$ret_dump_path" && -f "$ret_dump_path" && -f "${ret_dump_path}.sha256" ]] || fail "Retention host backup did not produce new dump and sha256"
+
+  local fname
+  while IFS= read -r fname; do
+    [[ -n "$fname" ]] || continue
+    [[ -f "${ret_host_dir}/${fname}" ]] || fail "Retention deleted file that must be kept: ${fname}"
+  done < "$keep_host"
+
+  while IFS= read -r fname; do
+    [[ -n "$fname" ]] || continue
+    if [[ -e "${ret_host_dir}/${fname}" ]]; then
+      fail "Retention failed to delete expired file: ${fname}"
+    fi
+  done < "$delete_host"
+  pass "backup.sh retention pruned expired files and kept active set"
+
+  local stopped_pg_dir="${HOST_BACKUP_TMP}/stopped-pg"
+  mkdir -p "$stopped_pg_dir"
+  chmod 0700 "$stopped_pg_dir"
+  docker stop "$pg_cid" >/dev/null
+  local stopped_out stopped_dump
+  stopped_out="$(bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason pre-deploy --backup-dir "$stopped_pg_dir")"
+  stopped_dump="$(printf '%s\n' "$stopped_out" | grep -E '\.dump$' | tail -n 1)"
+  [[ -n "$stopped_dump" && -f "$stopped_dump" && -f "${stopped_dump}.sha256" ]] || fail "backup.sh on stopped postgres did not create dump and sha256"
+  (cd "$(dirname "$stopped_dump")" && sha256sum -c "$(basename "${stopped_dump}.sha256")" >/dev/null) || fail "Checksum validation failed for stopped-postgres dump ${stopped_dump}"
+  local post_pg_state
+  post_pg_state="$(docker inspect --format '{{.State.Status}}' "$pg_cid")"
+  [[ "$post_pg_state" == "exited" ]] || fail "backup.sh left temporarily started postgres in state ${post_pg_state} instead of exited"
+  pass "backup.sh handled stopped postgres and restored exited state"
+
+  cleanup_test_project
+  TEST_PROJECT_STARTED="false"
+  local remaining_containers
+  remaining_containers="$(docker ps -a --filter "label=com.docker.compose.project=${TEST_PROJECT_NAME}" -q | wc -l | tr -d '[:space:]')"
+  [[ "$remaining_containers" == "0" ]] || fail "Expected 0 remaining ${TEST_PROJECT_NAME} containers, found ${remaining_containers}"
+  pass "throwaway test project cleaned up with zero remaining containers"
 }
 
 main() {

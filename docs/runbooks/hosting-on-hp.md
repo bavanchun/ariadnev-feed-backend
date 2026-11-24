@@ -149,3 +149,49 @@ To pause and resume existing rehearsal containers without recreating secrets or 
 docker compose -p ariadnev-feed-rehearsal stop
 docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
 ```
+
+## Backups and restore
+
+### Storage location and off-site status
+
+- **Where dumps live**: `~/srv/ariadnev-feed/backups/` (directory mode `0700`) stores user-owned (`0600`) custom-format `pg_dump` archives (`platform-<UTC-timestamp>-<reason>.dump`) paired with `.dump.sha256` checksum files.
+- **Off-site copy status**: backups currently live **only on the HP host's LUKS-encrypted disk**; an off-site copy is not yet in place.
+
+### Schedule, manual backups, and retention
+
+- **Nightly schedule**: `ariadnev-feed-backup.timer` triggers `ariadnev-feed-backup.service` nightly at `03:30 Asia/Saigon` (`--reason nightly`).
+- **Manual backup**: run a verified dump on demand (for example before a deploy or migration):
+  ```bash
+  bash deploy/hp/backup.sh --project ariadnev-feed --reason pre-deploy
+  ```
+  Valid `--reason` values are `nightly`, `pre-deploy`, and `pre-restore` (use `--project ariadnev-feed-rehearsal` for rehearsal). Before dumping, `backup.sh` verifies free disk space (at least twice the previous dump size plus 1 GiB free), streams `pg_dump` to a `.partial` file, verifies it with `pg_restore --list`, renames it to `.dump`, and writes `.dump.sha256`. If the `postgres` container exists but is stopped, `backup.sh` starts only `postgres`, waits until healthy, dumps, and stops it again (failing loudly if the `<project>_pg-data` volume exists without a `postgres` container).
+- **Retention policy**: after each successful `nightly` run, `backup.sh` keeps the **14** newest `nightly` dumps, plus the newest dump of each of the last **8** ISO weeks, plus the **5** newest `pre-deploy` dumps, deleting older archives and their `.dump.sha256` files. Preview deletions without modifying files using `--dry-run`:
+  ```bash
+  bash deploy/hp/backup.sh --project ariadnev-feed --reason nightly --dry-run
+  ```
+
+### Restoring from a backup
+
+Run `deploy/hp/restore.sh` with the exact dump path and explicit confirmation flag:
+
+```bash
+bash deploy/hp/restore.sh <dump-file> --confirm-production-restore --project ariadnev-feed
+```
+
+`restore.sh` refuses to run without `--confirm-production-restore` (use `--project ariadnev-feed-rehearsal` when restoring into rehearsal). On execution, it:
+
+1. Takes a `pre-restore` safety backup first (`backup.sh --reason pre-restore`).
+2. Stops `api` and `ingestion` (`docker compose stop`, requiring no secrets).
+3. Drops and recreates the `platform` database owned by `ariadnev_app` (`dropdb --force platform`, `createdb -O ariadnev_app platform`).
+4. Restores cleanly with `pg_restore --no-owner --role=ariadnev_app -d platform`.
+5. Starts `api` and `ingestion` (`docker compose start`) and verifies service health with `deploy/hp/wait-healthy.sh`.
+
+### Weekly restore check and monitoring
+
+- **Weekly schedule**: `ariadnev-feed-restore-check.timer` runs every Sunday at `04:30 Asia/Saigon` (`ariadnev-feed-restore-check.service` executes `deploy/hp/verify-restore.sh --project ariadnev-feed`).
+- **Verification scope**: `verify-restore.sh` validates the newest dump's `.dump.sha256` checksum, restores it into an offline (`--network none`), memory-limited throwaway `pgvector` container with no volume, confirms `__ef_migrations` rows exist in `platform`, `feed`, `identity`, and `ingestion` (matching the live database when running), and prints only aggregate row counts (`feed.items`, `feed.sources`, and `identity` users).
+- **Inspect results and failures**:
+  ```bash
+  systemctl --user --failed
+  journalctl --user -u ariadnev-feed-backup.service -u ariadnev-feed-restore-check.service
+  ```
