@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-hp.md
-source_sha256: 2c08363812ec34cfc78f84d096a563b3fb1aa7d9975bb1e4dfec87b5ff248798
+source_sha256: 981e47289cfebc538590234689021e5b4bdfcce7a872aa45b617607497c2b122
 ---
 
 # Vận hành backend trên máy HP
@@ -272,3 +272,34 @@ bash deploy/hp/tunnel-off.sh
 
 - **`tunnel-on.sh`**: tạo `~/srv/ariadnev-feed/state/public-enabled`, khởi chạy `cloudflared` trong `ariadnev-feed` với `ARIADNEV_DEPLOY_CONTEXT=release`, và bật/khởi động `ariadnev-feed-tunnel.service`.
 - **`tunnel-off.sh`**: dừng container `cloudflared`, tắt và dừng `ariadnev-feed-tunnel.service`, đồng thời xóa `~/srv/ariadnev-feed/state/public-enabled` mà không xóa hay sửa đổi các container ứng dụng, dữ liệu cơ sở dữ liệu hay các Docker volume. Nhờ `state/public-enabled` đã bị xóa và `ariadnev-feed.service` chỉ khởi động tường minh 6 dịch vụ private, mọi lần triển khai, rollback và khởi động lại máy chủ sau đó không bao giờ vô tình mở lại tunnel.
+
+## Kiểm tra đăng nhập
+
+Kiểm tra luồng đăng nhập GitHub đầu-cuối trên production tại `https://feed.ariadnev.com` bằng lệnh:
+
+```bash
+bash deploy/hp/sign-in-check.sh
+```
+
+Script hướng dẫn kiểm tra luồng Authorization Code + PKCE tương tác mà không làm lộ thông tin xác thực hay token:
+
+- **Phạm vi cấp quyền thực thi riêng trên vault**: yêu cầu cấp quyền thực thi `ak` cho `/usr/bin/curl` dưới mục đích `ariadnev-feed-sign-in-check` (tách biệt với quyền cấp cho `/usr/bin/docker` khi triển khai) và truyền `ARIADNEV_PROD_WEB_CLIENT_SECRET` qua gói `age` tạm thời (`ak secrets run --bundle`). Bên trong lệnh gọi `curl` con, bí mật được nạp bằng `curl --variable %WEB_CLIENT_SECRET --expand-user` để không bao giờ xuất hiện trên `argv`.
+- **Nhập ẩn và không in token/bí mật**: đọc URL callback chuyển hướng ở chế độ ẩn (`read -rs`), tuyệt đối không in authorization code, PKCE verifier, access/refresh token hay client secret, kiểm tra hồ sơ đã xác thực qua `/v1/me`, thu hồi ngay refresh token vừa cấp và xóa hủy an toàn (`shred -u`) toàn bộ tệp tạm, khóa bundle và header bí mật khi thoát.
+- **Lưu ý khi frontend BFF đã chạy công khai**: nếu `https://feed.ariadnev.com/auth/callback` đã được phục vụ trực tiếp phía sau frontend BFF, `/v1/connect/token` có thể trả về `invalid_grant` vì BFF đã đổi authorization code dùng một lần trước đó. Hãy chạy bước kiểm tra này trước khi chuyển lưu lượng công khai sang BFF hoặc dán một callback URL mới được ghi lại trước khi BFF thực hiện trao đổi mã.
+
+## Kiểm tra định kỳ máy chủ
+
+Chạy kiểm tra tình trạng và bảo mật máy chủ theo yêu cầu hoặc theo dõi lượt chạy tự động hằng tuần:
+
+```bash
+bash deploy/hp/host-audit.sh
+```
+
+`deploy/hp/install-units.sh` cài đặt `ariadnev-host-audit.timer` (`Persistent=true`) và `ariadnev-host-audit.service` dưới `systemd --user` để chạy `deploy/hp/host-audit.sh` mỗi tuần. Mỗi lượt chạy kiểm tra:
+
+- **Gói hệ điều hành chờ cập nhật**: chạy `checkupdates` để kiểm tra các bản cập nhật gói hệ thống hiện có.
+- **Cảnh báo bảo mật**: chạy `arch-audit --upgradable` để phát hiện các cảnh báo bảo mật chưa vá ảnh hưởng tới gói đã cài.
+- **Hạn dùng chứng chỉ trong vault**: chỉ truy vấn siêu dữ liệu (`ak secrets get <ref> --json`, không bao giờ giải mã giá trị bí mật) cho các chứng chỉ production đã cấu hình và báo lỗi nếu bất kỳ chứng chỉ nào hết hạn trong vòng 60 ngày.
+- **Các bất biến sẵn sàng của máy notebook**: xác nhận chính sách gập nắp `logind` là `ignore`, không có daemon ngủ khi rảnh nào đang hoạt động, và chế độ tiết kiệm điện Wi-Fi `wlo1` đang tắt (`off`).
+
+Script ghi bản tóm tắt trạng thái không chứa bí mật vào `~/srv/ariadnev-feed/state/host-audit.txt` và thoát với mã khác 0 khi có bất kỳ lỗi nào để sự cố hiển thị trong `systemctl --user --failed`.

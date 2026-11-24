@@ -9,8 +9,10 @@ source "${HP_DIR}/lib.sh"
 
 STATIC_TMP=""
 STATIC_RELEASE_TMP=""
+STATIC_AUDIT_TMP=""
 HOST_TMP=""
 HOST_BACKUP_TMP=""
+HOST_AUDIT_TMP=""
 TEST_PROJECT_NAME="ariadnev-feed-test"
 TEST_PROJECT_STARTED="false"
 
@@ -41,8 +43,14 @@ cleanup() {
   if [[ -n "$STATIC_RELEASE_TMP" && -d "$STATIC_RELEASE_TMP" ]]; then
     rm -rf "$STATIC_RELEASE_TMP"
   fi
+  if [[ -n "$STATIC_AUDIT_TMP" && -d "$STATIC_AUDIT_TMP" ]]; then
+    rm -rf "$STATIC_AUDIT_TMP"
+  fi
   if [[ -n "$HOST_BACKUP_TMP" && -d "$HOST_BACKUP_TMP" ]]; then
     rm -rf "$HOST_BACKUP_TMP"
+  fi
+  if [[ -n "$HOST_AUDIT_TMP" && -d "$HOST_AUDIT_TMP" ]]; then
+    rm -rf "$HOST_AUDIT_TMP"
   fi
   if [[ -n "$HOST_TMP" && -d "$HOST_TMP" ]]; then
     find "$HOST_TMP" -type f -exec shred -u {} + 2>/dev/null || true
@@ -388,7 +396,9 @@ PY
     ariadnev-feed-backup.service \
     ariadnev-feed-backup.timer \
     ariadnev-feed-restore-check.service \
-    ariadnev-feed-restore-check.timer; do
+    ariadnev-feed-restore-check.timer \
+    ariadnev-host-audit.service \
+    ariadnev-host-audit.timer; do
     [[ -f "${unit_dir}/${unit_file}" ]] || fail "Missing systemd unit ${unit_dir}/${unit_file}"
     unit_files+=("${unit_dir}/${unit_file}")
   done
@@ -401,7 +411,7 @@ PY
     mkdir -p "${stub_home}/srv/ariadnev-feed/current/deploy/hp" "${stub_home}/runtime" "${stub_home}/.config" "${stub_home}/.local/share"
     chmod 0700 "${stub_home}/runtime"
     local stub_exec
-    for stub_exec in backup.sh verify-restore.sh wait-docker.sh wait-healthy.sh; do
+    for stub_exec in backup.sh verify-restore.sh wait-docker.sh wait-healthy.sh host-audit.sh; do
       printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/hp/${stub_exec}"
       chmod 0755 "${stub_home}/srv/ariadnev-feed/current/deploy/hp/${stub_exec}"
     done
@@ -411,9 +421,9 @@ PY
       XDG_CONFIG_HOME="${stub_home}/.config" \
       XDG_DATA_HOME="${stub_home}/.local/share" \
       systemd-analyze --user verify "${unit_files[@]}" || fail "systemd-analyze --user verify failed"
-    pass "all 6 systemd user units verified with stub executables"
+    pass "all 8 systemd user units verified with stub executables"
   else
-    pass "systemd-analyze unavailable; checked all 6 systemd unit files"
+    pass "systemd-analyze unavailable; checked all 8 systemd unit files"
   fi
 
   if bash "${HP_DIR}/backup.sh" >/dev/null 2>&1; then
@@ -1031,11 +1041,210 @@ SH
   pass "deploy-release.sh post-switch health failure triggered automatic rollback to v0.3.4"
 }
 
+run_static_audit_and_signin_checks() {
+  local script_name
+  for script_name in sign-in-check.sh host-audit.sh; do
+    [[ -x "${HP_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HP_DIR}/${script_name}"
+  done
+  pass "sign-in-check.sh and host-audit.sh exist and are executable"
+
+  STATIC_AUDIT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ariadnev-static-audit.XXXXXX")"
+  chmod 0700 "$STATIC_AUDIT_TMP"
+
+  local signin_stub_bin="${STATIC_AUDIT_TMP}/signin-stub-bin"
+  mkdir -p "$signin_stub_bin"
+  cat > "${signin_stub_bin}/ak" <<'SH'
+#!/usr/bin/env bash
+printf 'FAIL_STUB: ak must not be called during callback refusal\n' >&2
+exit 99
+SH
+  cat > "${signin_stub_bin}/curl" <<'SH'
+#!/usr/bin/env bash
+printf 'FAIL_STUB: curl must not be called during callback refusal\n' >&2
+exit 99
+SH
+  chmod 0755 "${signin_stub_bin}/ak" "${signin_stub_bin}/curl"
+
+  local err_out="" err_rc=0
+  err_out="$(PATH="${signin_stub_bin}:${PATH}" ARIADNEV_CURL_BIN="${signin_stub_bin}/curl" \
+    bash "${HP_DIR}/sign-in-check.sh" <<< "https://feed.ariadnev.com/auth/callback?error=access_denied&error_description=denied&state=any" 2>&1)" || err_rc=$?
+  [[ "$err_rc" -ne 0 ]] || fail "sign-in-check.sh succeeded despite OAuth error callback"
+  if grep -Fq "FAIL_STUB:" <<< "$err_out"; then
+    fail "sign-in-check.sh invoked ak or curl during error callback refusal"
+  fi
+  grep -Fq "access_denied" <<< "$err_out" || fail "sign-in-check.sh error callback refusal did not mention access_denied"
+
+  local state_out="" state_rc=0
+  state_out="$(PATH="${signin_stub_bin}:${PATH}" ARIADNEV_CURL_BIN="${signin_stub_bin}/curl" \
+    bash "${HP_DIR}/sign-in-check.sh" <<< "https://feed.ariadnev.com/auth/callback?code=secret-auth-code-never-print&state=wrong-state" 2>&1)" || state_rc=$?
+  [[ "$state_rc" -ne 0 ]] || fail "sign-in-check.sh succeeded despite OAuth state mismatch"
+  if grep -Fq "FAIL_STUB:" <<< "$state_out"; then
+    fail "sign-in-check.sh invoked ak or curl during state mismatch refusal"
+  fi
+  if grep -Fq "secret-auth-code-never-print" <<< "$state_out"; then
+    fail "sign-in-check.sh leaked authorization code in output"
+  fi
+  if ! grep -Eiq "state.*mismatch|mismatch.*state|state.*not match" <<< "$state_out"; then
+    fail "sign-in-check.sh refusal did not mention state mismatch"
+  fi
+  pass "sign-in-check.sh offline refusals verified without vault or network calls"
+
+  local audit_stub_bin="${STATIC_AUDIT_TMP}/audit-stub-bin"
+  mkdir -p "$audit_stub_bin"
+
+  cat > "${audit_stub_bin}/checkupdates" <<'SH'
+#!/usr/bin/env bash
+exit 2
+SH
+
+  cat > "${audit_stub_bin}/arch-audit" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${STUB_ARCH_AUDIT_VULN:-0}" == "1" ]]; then
+  printf 'Package openssl is affected by CVE-2026-0001. High risk!\n'
+fi
+exit 0
+SH
+
+  cat > "${audit_stub_bin}/ak" <<'PY'
+#!/usr/bin/env python3
+from datetime import datetime, timedelta, timezone
+import json
+import os
+import sys
+
+argv = sys.argv[1:]
+for arg in argv:
+    if arg == "--reveal" or arg.startswith("--reveal="):
+        sys.stderr.write("FAIL_STUB: ak --reveal must never be called by host-audit.sh\n")
+        sys.exit(99)
+
+if len(argv) < 3 or argv[0] != "secrets" or argv[1] != "get":
+    sys.stderr.write(f"ak stub unexpected args: {argv}\n")
+    sys.exit(2)
+
+rest = argv[2:]
+opts_with_val = {"--backend", "--environment", "--profile"}
+pos = []
+i = 0
+while i < len(rest):
+    a = rest[i]
+    if a == "--":
+        pos.extend(rest[i + 1:])
+        break
+    if a in opts_with_val:
+        i += 2
+        continue
+    if any(a.startswith(o + "=") for o in opts_with_val):
+        i += 1
+        continue
+    if a.startswith("-"):
+        i += 1
+        continue
+    pos.append(a)
+    i += 1
+
+if not pos:
+    sys.stderr.write("ak stub missing secret ref\n")
+    sys.exit(2)
+
+ref = pos[0]
+days = int(os.environ.get("STUB_CERT_DAYS", "120"))
+expires_at = (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+sys.stdout.write(json.dumps({
+    "schema_version": 1,
+    "data": {
+        "ref": ref,
+        "expiresAt": expires_at,
+    },
+}) + "\n")
+PY
+
+  cat > "${audit_stub_bin}/systemd-analyze" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+cat <<EOF
+[Login]
+HandleLidSwitch=${STUB_LID_SWITCH:-ignore}
+HandleLidSwitchExternalPower=ignore
+EOF
+SH
+
+  cat > "${audit_stub_bin}/pgrep" <<'SH'
+#!/usr/bin/env bash
+exit 1
+SH
+
+  cat > "${audit_stub_bin}/iw" <<'SH'
+#!/usr/bin/env bash
+printf 'Power save: off\n'
+exit 0
+SH
+
+  chmod 0755 \
+    "${audit_stub_bin}/checkupdates" \
+    "${audit_stub_bin}/arch-audit" \
+    "${audit_stub_bin}/ak" \
+    "${audit_stub_bin}/systemd-analyze" \
+    "${audit_stub_bin}/pgrep" \
+    "${audit_stub_bin}/iw"
+
+  local audit_srv_30="${STATIC_AUDIT_TMP}/srv-30"
+  mkdir -p "$audit_srv_30"
+  local audit_30_out="" audit_30_rc=0
+  audit_30_out="$(ARIADNEV_SRV_ROOT="$audit_srv_30" PATH="${audit_stub_bin}:${PATH}" \
+    STUB_CERT_DAYS=30 ARIADNEV_WIFI_IFACE=wlo1 \
+    bash "${HP_DIR}/host-audit.sh" 2>&1)" || audit_30_rc=$?
+  [[ "$audit_30_rc" -ne 0 ]] || fail "host-audit.sh exited 0 when certificate expires in 30 days"
+  if grep -Fq "FAIL_STUB:" <<< "$audit_30_out"; then
+    fail "host-audit.sh invoked ak --reveal on 30-day certificate test"
+  fi
+  local audit_30_file="${audit_srv_30}/state/host-audit.txt"
+  [[ -f "$audit_30_file" ]] || fail "host-audit.sh did not create ${audit_30_file} on failure"
+  [[ "$(stat -c '%a' "$audit_30_file")" == "600" ]] \
+    || fail "Expected mode 0600 on ${audit_30_file}, got $(stat -c '%a' "$audit_30_file")"
+  grep -iq "fail" "$audit_30_file" || fail "host-audit.txt did not mention failure for 30-day certificate"
+  pass "host-audit.sh fails on 30-day certificate expiry and writes mode-0600 summary"
+
+  local audit_srv_120="${STATIC_AUDIT_TMP}/srv-120"
+  mkdir -p "$audit_srv_120"
+  local audit_120_out=""
+  audit_120_out="$(ARIADNEV_SRV_ROOT="$audit_srv_120" PATH="${audit_stub_bin}:${PATH}" \
+    STUB_CERT_DAYS=120 ARIADNEV_WIFI_IFACE=wlo1 \
+    bash "${HP_DIR}/host-audit.sh" 2>&1)" \
+    || fail "host-audit.sh failed when certificates expire in 120 days: ${audit_120_out}"
+  local audit_120_file="${audit_srv_120}/state/host-audit.txt"
+  [[ -f "$audit_120_file" ]] || fail "host-audit.sh did not create ${audit_120_file}"
+  [[ "$(stat -c '%a' "$audit_120_file")" == "600" ]] \
+    || fail "Expected mode 0600 on ${audit_120_file}, got $(stat -c '%a' "$audit_120_file")"
+  grep -Fq "overall_status: ok" "$audit_120_file" || fail "host-audit.txt missing overall_status: ok"
+  pass "host-audit.sh passes on 120-day certificates with overall_status: ok"
+
+  local audit_srv_vuln="${STATIC_AUDIT_TMP}/srv-vuln"
+  mkdir -p "$audit_srv_vuln"
+  local audit_vuln_rc=0
+  ARIADNEV_SRV_ROOT="$audit_srv_vuln" PATH="${audit_stub_bin}:${PATH}" \
+    STUB_CERT_DAYS=120 STUB_ARCH_AUDIT_VULN=1 ARIADNEV_WIFI_IFACE=wlo1 \
+    bash "${HP_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_vuln_rc=$?
+  [[ "$audit_vuln_rc" -ne 0 ]] || fail "host-audit.sh exited 0 despite vulnerable package from arch-audit"
+  pass "host-audit.sh fails when arch-audit --upgradable reports a vulnerable package"
+
+  local audit_srv_sleep="${STATIC_AUDIT_TMP}/srv-sleep"
+  mkdir -p "$audit_srv_sleep"
+  local audit_sleep_rc=0
+  ARIADNEV_SRV_ROOT="$audit_srv_sleep" PATH="${audit_stub_bin}:${PATH}" \
+    STUB_CERT_DAYS=120 STUB_LID_SWITCH=suspend ARIADNEV_WIFI_IFACE=wlo1 \
+    bash "${HP_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_sleep_rc=$?
+  [[ "$audit_sleep_rc" -ne 0 ]] || fail "host-audit.sh exited 0 despite HandleLidSwitch=suspend drift"
+  pass "host-audit.sh fails on HandleLidSwitch=suspend sleep drift"
+}
+
 run_static_tests() {
   run_static_safety_checks
   run_static_compose_checks
   run_static_backup_checks
   run_static_release_checks
+  run_static_audit_and_signin_checks
 }
 
 setup_ak_shim() {
@@ -1334,6 +1543,18 @@ run_host_tests() {
 
   bash "${HP_DIR}/preflight.sh"
   pass "preflight.sh passed real host checks"
+
+  HOST_AUDIT_TMP="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-host-audit.XXXXXX")"
+  chmod 0700 "$HOST_AUDIT_TMP"
+  ARIADNEV_SRV_ROOT="${HOST_AUDIT_TMP}" bash "${HP_DIR}/host-audit.sh" \
+    || fail "host-audit.sh failed real host checks"
+  local host_audit_file="${HOST_AUDIT_TMP}/state/host-audit.txt"
+  [[ -f "$host_audit_file" ]] || fail "host-audit.sh did not create ${host_audit_file}"
+  [[ "$(stat -c '%a' "$host_audit_file")" == "600" ]] \
+    || fail "Expected mode 0600 on ${host_audit_file}, got $(stat -c '%a' "$host_audit_file")"
+  rm -rf "$HOST_AUDIT_TMP"
+  HOST_AUDIT_TMP=""
+  pass "host-audit.sh passed real host checks and wrote mode-0600 state/host-audit.txt"
 
   run_host_backup_tests
 }
