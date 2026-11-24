@@ -6,7 +6,7 @@ The backend runs a REST API and a gRPC ingestion host on .NET 10. Both use the P
 
 ## Set up
 
-Use the .NET SDK feature band in [global.json](global.json), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3, and the hook tools listed in the workspace rulebook. CI uses SDK 10.0.404.
+Use the exact .NET SDK version in [global.json](global.json) (roll-forward is disabled, and CI reads the same file), Docker, Aspire CLI 17.0.0, oasdiff 1.39.0, k6 2.4.0, Python 3, and the hook tools listed in the workspace rulebook.
 
 Download and review the Aspire installer before running it. From the backend root:
 
@@ -192,7 +192,7 @@ NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.p
 
 | Standalone dependency | Version | Licence |
 |---|---|---|
-| .NET SDK | 10.0.404 in CI | MIT |
+| .NET SDK | 10.0.404, pinned in global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
 | dotnet-ef | 10.0.15 | MIT |
 | PostgreSQL with pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |
