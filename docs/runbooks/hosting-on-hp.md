@@ -32,7 +32,7 @@ Fixed Compose project names and IPv4 networks (all allocated inside `172.30.224.
 | Grafana port | `127.0.0.1:13000` | `127.0.0.1:13100` | Loopback-only observability UI (no other published ports) |
 | Trusted proxy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (`cloudflared` only) |
 
-Traffic enters exclusively through the outbound Cloudflare Tunnel on `cloudflared` (`.10`) and forwards over the `edge` network to `api` (`.20:8080`). No inbound ports are opened on the host firewall or router, and `ufw route deny` rules block containers in `172.30.224.0/19` from initiating connections to `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10`, and `169.254.0.0/16` while keeping host DNS on `172.17.0.1:53` reachable.
+Traffic enters exclusively through the outbound Cloudflare Tunnel on `cloudflared` (`.10`) and forwards over the `edge` network to `api` (`.20:8080`). No inbound ports are opened on the host firewall or router; alongside `ufw route deny` rules, a persistent host unit (`ariadnev-container-tailnet-drop.service`) inserts `FORWARD 1` drops for `172.30.224.0/19` toward `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10`, and `169.254.0.0/16` because Tailscale's `ts-forward` chain precedes `DOCKER-USER`, while keeping host DNS on `172.17.0.1:53` reachable.
 
 ## Safety rules
 
@@ -60,7 +60,7 @@ Local AppHost development references (`ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUT
 - **Optional suffixes**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`.
 - **Certificate rollover slots (present only during rollover)**: `IDENTITY_SIGNING_PFX_PREVIOUS`, `IDENTITY_SIGNING_PFX_PREVIOUS_PASSWORD`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS_PASSWORD`, `DATA_PROTECTION_PFX_PREVIOUS`, `DATA_PROTECTION_PFX_PREVIOUS_PASSWORD`.
 
-Compose injects secrets from `DEPLOY_<suffix>` environment bindings into `/run/secrets/`. Because Docker Compose 5.6.1 rejects `environment:`-sourced secrets when `read_only: true` is set, secret-taking services set `read_only: false` while retaining `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: [/tmp]`, and non-root UIDs. Both .NET hosts load `/run/secrets/` via `SecretsDirectory=/run/secrets`, and the `rabbitmq` entrypoint writes `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) from `/run/secrets/`.
+Compose injects secrets from `DEPLOY_<suffix>` environment bindings into `/run/secrets/`. Because Docker Compose 5.6.1 rejects `environment:`-sourced secrets when `read_only: true` is set, secret-taking services set `read_only: false` while retaining `no-new-privileges:true` (with `api`, `ingestion`, `migrate`, `valkey`, and `cloudflared` also setting `cap_drop: [ALL]`, `tmpfs: [/tmp]`, and non-root UIDs, while `postgres` and `rabbitmq` drop privileges inside their entrypoints). Both .NET hosts load `/run/secrets/` via `SecretsDirectory=/run/secrets`, and the `rabbitmq` entrypoint writes `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) from `/run/secrets/`.
 
 ### Initial provisioning
 
@@ -78,7 +78,7 @@ The script checks existence with `ak secrets get <ref> --json` (metadata only, n
 
 ### Rotation per secret class
 
-Use `--prefix ARIADNEV_PROD_ --environment production --project production` for production or `--prefix ARIADNEV_REHEARSAL_ --environment development --project rehearsal` for rehearsal.
+Use `--prefix ARIADNEV_PROD_ --environment production --project production` (with `ARIADNEV_DEPLOY_CONTEXT=release` exported when calling `compose-up.sh`) for production, or `--prefix ARIADNEV_REHEARSAL_ --environment development --project rehearsal` for rehearsal.
 
 - **`POSTGRES_APP_PASSWORD` and `POSTGRES_SUPERUSER_PASSWORD`**:
   1. Rotate the live database role password first, update the vault reference with `--force`, and rebuild `PLATFORM_CONNECTION_STRING`:
@@ -114,11 +114,13 @@ Use `--prefix ARIADNEV_PROD_ --environment production --project production` for 
 
 Rotate `WEB_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `CLOUDFLARE_TUNNEL_TOKEN` by updating the corresponding reference in `ak` (alongside the matching external client/provider configuration) and redeploying via `compose-up.sh`.
 
+End-to-end password rotation (`VALKEY_PASSWORD`) and PKCS#12 certificate rollover (`IDENTITY_SIGNING_PFX`, confirming dual-key `/v1/.well-known/jwks` output across `current` and `previous` slots) have been verified against `ariadnev-feed-rehearsal`.
+
 ### Vault approval prompts and re-approval triggers
 
 Unattended boot and crash recovery never call `ak`. Attended deploys inject secrets via an ephemeral `age` bundle (`ak secrets bundle keygen`, `ak secrets bundle create`, and `ak secrets run --bundle`, followed immediately by `shred -u` of key and bundle), which removes the 16-`--env`-pair limit of direct `ak secrets run --env`.
 
-When `ak` prompts for exec-grant approval (exit code `8` for pending requests, `9` for cool-down), run `ak secrets approve` in your own terminal for `/usr/bin/docker` with the matching purpose (`ariadnev-feed-deploy` for production, `ariadnev-feed-rehearsal` for rehearsal) and re-run the deploy command. Choosing **Allow for a while** grants a 24-hour window. Re-approval is triggered by any of:
+When `ak` prompts for exec-grant approval (exit code `8` for pending requests, `9` for cool-down), run `ak secrets approve` in your own terminal for `/usr/bin/docker` with the matching purpose (`ariadnev-feed` for production, `ariadnev-feed-rehearsal` for rehearsal) and re-run the deploy command. Choosing **Allow for a while** grants a 24-hour window. Re-approval is triggered by any of:
 
 1. **24-hour expiry** of an **Allow for a while** grant.
 2. **Caller binary or fingerprint change** (for example, updating a caller wrapper or running from a different terminal caller).
@@ -182,7 +184,7 @@ bash deploy/hp/restore.sh <dump-file> --confirm-production-restore --project ari
 
 1. Takes a `pre-restore` safety backup first (`backup.sh --reason pre-restore`).
 2. Stops `api` and `ingestion` (`docker compose stop`, requiring no secrets).
-3. Drops and recreates the `platform` database owned by `ariadnev_app` (`dropdb --force platform`, `createdb -O ariadnev_app platform`).
+3. Terminates active connections to `platform` (`pg_terminate_backend`) and drops and recreates the `platform` database owned by `ariadnev_app` (`dropdb --if-exists -U postgres platform`, `createdb -U postgres -O ariadnev_app platform`).
 4. Restores cleanly with `pg_restore --no-owner --role=ariadnev_app -d platform`.
 5. Starts `api` and `ingestion` (`docker compose start`) and verifies service health with `deploy/hp/wait-healthy.sh`.
 
@@ -213,7 +215,7 @@ On execution, `deploy-release.sh <tag> [--check]` enforces:
 1. **Main-line reachability**: fetches tags and verifies `<tag>` is reachable from `origin/main` (refusing tags not merged into `main`) and that any existing `~/srv/ariadnev-feed/releases/<tag>` worktree is clean at the tag commit.
 2. **Preflight checks**: runs `deploy/hp/preflight.sh` to validate the Docker daemon, free disk space, available RAM, deploy lock, exec grant digests (when exposed by `ak`), `logind` lid-switch policy, idle daemons, and Wi-Fi power-save state. With `--check`, `deploy-release.sh` stops here and prints the planned deployment steps without modifying releases, state markers, or running containers.
 3. **Pre-deploy backup**: whenever the `pg-data` volume exists, takes and verifies a `pre-deploy` dump (`deploy/hp/backup.sh --project ariadnev-feed --reason pre-deploy`) before applying migrations.
-4. **Release worktree, migration, atomic switch, and unit setup**: checks out `<tag>` into a detached git worktree at `~/srv/ariadnev-feed/releases/<tag>`, builds the `api` and `ingestion` images locally, runs `--ops migrate` while recording the outcome in `~/srv/ariadnev-feed/state/migration-applied`, switches the `~/srv/ariadnev-feed/current` symlink atomically and updates `state/previous-tag` and `state/deployed-tag`, starts the production stack via `compose-up.sh`, waits for container health, installs/updates user systemd units via `install-units.sh`, and verifies public `/v1/health` only if `~/srv/ariadnev-feed/state/public-enabled` exists (rolling back automatically to `previous-tag` if a post-switch step fails).
+4. **Release worktree, migration, atomic switch, and unit setup**: checks out `<tag>` under `umask 022` into a detached git worktree at `~/srv/ariadnev-feed/releases/<tag>` (keeping bind-mounted scripts/configs readable by non-root container UIDs such as `postgres` while retaining `0700`/`0600` on `backups/`, `state/`, `deploy.log`, and generated secret overrides), builds the `api` and `ingestion` images locally, runs `--ops migrate` while recording the outcome in `~/srv/ariadnev-feed/state/migration-applied`, switches the `~/srv/ariadnev-feed/current` symlink atomically and updates `state/previous-tag` and `state/deployed-tag`, starts the production stack via `compose-up.sh`, waits for container health, installs/updates user systemd units via `install-units.sh`, and verifies public `/v1/health` only if `~/srv/ariadnev-feed/state/public-enabled` exists (rolling back automatically to `previous-tag` if a post-switch step fails).
 5. **Retention and audit log**: keeps the newest **3** release directories under `~/srv/ariadnev-feed/releases/` plus the release referenced by `state/previous-tag` (never pruning the active `current` target), and appends a single-line record to `~/srv/ariadnev-feed/state/deploy.log`.
 
 ## Rollback
@@ -250,10 +252,21 @@ Production containers and scheduled backup/restore timers are supervised by the 
    ```bash
    bash deploy/hp/install-units.sh
    ```
-3. **`ariadnev-feed.service`**: runs `deploy/hp/wait-docker.sh <seconds>` to poll the Docker socket until Docker is ready, starts the 6 private services (`postgres`, `rabbitmq`, `valkey`, `otel-lgtm`, `ingestion`, `api`) explicitly (reusing existing containers and `/run/secrets/*` mounts without reading secrets from the `ak` vault at boot), and runs `deploy/hp/wait-healthy.sh ariadnev-feed`.
+3. **`ariadnev-feed.service`**: runs `deploy/hp/wait-docker.sh <seconds>` to poll the Docker socket until Docker is ready, starts the 6 private services (`postgres`, `rabbitmq`, `valkey`, `otel-lgtm`, `ingestion`, `api`) explicitly (reusing existing containers and `/run/secrets/*` mounts without reading secrets from the `ak` vault at boot), and runs `deploy/hp/wait-healthy.sh --private-only ariadnev-feed 240` so private startup never blocks on `cloudflared` before `ariadnev-feed-tunnel.service` runs (while `deploy-release.sh`, `rollback.sh`, and `restore.sh` also ignore stopped `cloudflared` containers when `state/public-enabled` is absent).
 4. **`ariadnev-feed-tunnel.service`**: manages the `cloudflared` tunnel container after `ariadnev-feed.service` is up and is gated by `ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled`, so the tunnel starts at boot only when public exposure is enabled.
 
-## Public kill switch
+## Public hostname and tunnel
+
+### Cloudflare Tunnel and routing
+
+- **Tunnel and vault secret**: production uses Cloudflare Tunnel `ariadnev-feed-hp` running inside the `cloudflared` container (`172.30.250.10`), authenticated by `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`environment: production`, `kind: token`).
+- **Published application route**: `feed-api.ariadnev.com` → `HTTP` `api:8080` on the `edge` network (`172.30.250.0/24`), with a proxied Cloudflare DNS CNAME record.
+- **Cloudflare edge rules**:
+  - **Cache bypass**: Cache Rule matching hostname `feed-api.ariadnev.com` set to **Bypass cache** (`cf-cache-status: DYNAMIC`).
+  - **HTTPS enforcement**: Redirect Rule matching hostname `feed-api.ariadnev.com` redirecting HTTP to HTTPS (`301 Moved Permanently`), plus zone-wide Minimum TLS Version `1.2`.
+- **Tunnel token rotation**: generate/rotate the connector token in Cloudflare Zero Trust, store the new value in `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`ak secrets set ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN --environment production --kind token`), and re-run `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/hp/compose-up.sh --project production <tag>` so `cloudflared` picks up the updated token.
+
+### Public kill switch
 
 `deploy/hp/tunnel-on.sh` and `deploy/hp/tunnel-off.sh` are the sole owners of `~/srv/ariadnev-feed/state/public-enabled`:
 
@@ -265,12 +278,19 @@ bash deploy/hp/tunnel-on.sh
 bash deploy/hp/tunnel-off.sh
 ```
 
-- **`tunnel-on.sh`**: creates `~/srv/ariadnev-feed/state/public-enabled`, starts `cloudflared` under `ariadnev-feed` with `ARIADNEV_DEPLOY_CONTEXT=release`, and enables/starts `ariadnev-feed-tunnel.service`.
+- **`tunnel-on.sh`**: creates `~/srv/ariadnev-feed/state/public-enabled` (`0600`), starts `cloudflared` under `ariadnev-feed` with `ARIADNEV_DEPLOY_CONTEXT=release`, re-links `ariadnev-feed-tunnel.service` from `current/deploy/hp/systemd/ariadnev-feed-tunnel.service` and reloads `systemd --user` if disabling deleted the unit link, and enables/starts `ariadnev-feed-tunnel.service`.
 - **`tunnel-off.sh`**: stops the `cloudflared` container, disables and stops `ariadnev-feed-tunnel.service`, and removes `~/srv/ariadnev-feed/state/public-enabled` without removing or modifying application containers, database state, or Docker volumes. Because `state/public-enabled` is removed and `ariadnev-feed.service` explicitly starts only the 6 private services, subsequent deploys, rollbacks, and host reboots never re-expose the tunnel unexpectedly.
 
-## Sign-in check
+### Reachability and field verification notes
 
-Verify end-to-end production GitHub sign-in against `https://feed.ariadnev.com` with:
+- **Minimal API `GET` routes**: `curl -I` issues an HTTP `HEAD` request and returns `405` on `GET`-only endpoints such as `/v1/feed/items`; inspect headers on `GET` endpoints with `curl -sS -D - -o /dev/null 'https://feed-api.ariadnev.com/v1/feed/items?limit=5'`.
+- **Edge vs host port `8080`**: Cloudflare edge accepts port `8080` HTTP on proxied hostnames and redirects `301` to `https://feed-api.ariadnev.com/`, while HP itself leaves origin port `8080` closed (`ss -ltnH`).
+
+## Production sign-in
+
+- **Dedicated production GitHub OAuth App**: `AriadnevFeed`, Homepage URL `https://feed.ariadnev.com`, Authorization callback URL `https://feed-api.ariadnev.com/v1/connect/github/callback`.
+- **Vault references and secret rotation**: store client credentials in `ARIADNEV_PROD_GITHUB_CLIENT_ID` and `ARIADNEV_PROD_GITHUB_CLIENT_SECRET` (`environment: production`), and keep `ARIADNEV_PROD_WEB_CLIENT_SECRET` synchronized with the frontend BFF Workers secret (`WEB_CLIENT_SECRET`). Rotate GitHub OAuth secrets or `WEB_CLIENT_SECRET` in both the external provider/BFF configuration and `ak`, then redeploy with `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/hp/compose-up.sh --project production <tag>`.
+- **End-to-end verification (`deploy/hp/sign-in-check.sh`)**: verify production GitHub sign-in against `https://feed.ariadnev.com` with:
 
 ```bash
 bash deploy/hp/sign-in-check.sh
@@ -281,6 +301,24 @@ The script guides an interactive Authorization Code + PKCE sign-in check without
 - **Separate vault exec-grant scope**: requests an `ak` execution grant for `/usr/bin/curl` under purpose `ariadnev-feed-sign-in-check` (distinct from the `/usr/bin/docker` deployment grant) and delivers `ARIADNEV_PROD_WEB_CLIENT_SECRET` via an ephemeral `age` bundle (`ak secrets run --bundle`). Inside the child `curl` call, the secret is injected via `curl --variable %WEB_CLIENT_SECRET --expand-user` so it never appears on `argv`.
 - **Hidden input and zero token/secret output**: reads the redirected callback URL silently (`read -rs`), never prints authorization codes, PKCE verifiers, access/refresh tokens, or client secrets, verifies the authenticated profile on `/v1/me`, immediately revokes the issued refresh token, and securely shreds (`shred -u`) all temporary files, bundle keys, and secret headers on exit.
 - **Live frontend BFF cutover note**: if `https://feed.ariadnev.com/auth/callback` is already served live behind the frontend BFF, `/v1/connect/token` can return `invalid_grant` because the BFF exchanges the one-time authorization code first. Run this check before public BFF cutover or paste a fresh callback URL captured before BFF exchange.
+
+## Capacity
+
+Measured live on HP running all 7 production containers (`v0.3.1`, host `MemTotal: 7.4 GiB`, **`MemAvailable: 3.2 GiB` (`3,338,048 kB`)**, `SwapFree: 13 GiB`):
+
+| Service | Measured RSS | Configured limit | Notes |
+|---|---|---|---|
+| `otel-lgtm` | `702.7 MiB` | `1 GiB` | Grafana, Loki, Tempo on loopback `127.0.0.1:13000` |
+| `api` | `161.9 MiB` | `512 MiB` | .NET API + OpenIddict host |
+| `ingestion` | `151.8 MiB` | `384 MiB` | Feed fetcher worker |
+| `rabbitmq` | `126.8 MiB` | `512 MiB` | Broker on `data` network |
+| `postgres` | `33.23 MiB` | `512 MiB` | PostgreSQL 18 + pgvector |
+| `cloudflared` | `24.42 MiB` | `128 MiB` | Outbound Cloudflare Tunnel connector |
+| `valkey` | `18.25 MiB` | `128 MiB` | In-memory cache/rate-limit store |
+| **Total stack** | **~`1.19 GiB` (`1,219 MiB`)** | **`3.13 GiB` (`3,200 MiB`)** | **3.2 GiB `MemAvailable` remaining on HP** |
+
+- **Worker headroom rule**: keep at most one backend development worker active on HP while the production stack is running, and never run Aspire AppHost or concurrent heavy image builds during a production deploy or restore verification.
+- **Rate-limit re-measurement**: anonymous REST routes enforce `"rest";q=120;w=60` (verified with HTTP `429`, `Retry-After`, and `RateLimit` headers under concurrent burst); re-measure authenticated and BFF-originated traffic limits once the frontend BFF is live.
 
 ## Host audit
 
@@ -294,7 +332,7 @@ bash deploy/hp/host-audit.sh
 
 - **Pending OS package updates**: checks `checkupdates` for available system package updates.
 - **Security advisories**: checks `arch-audit --upgradable` for unpatched security advisories affecting installed packages.
-- **Vault certificate expiry**: queries metadata only (`ak secrets get <ref> --json`, never revealing secret values) for configured production certificates and fails if any certificate expires within 60 days.
+- **Vault certificate expiry**: queries metadata only (`ak secrets get <ref> --json`, reading `data.profile.expiresAt.value` with fallback to flat `data.expiresAt`, never revealing secret values) for configured production certificates and fails if any certificate expires within 60 days.
 - **Notebook availability invariants**: confirms `logind` lid-switch policy is `ignore`, no idle sleep daemon is active, and `wlo1` Wi-Fi power save is `off`.
 
 The script writes a non-secret status summary to `~/srv/ariadnev-feed/state/host-audit.txt` and exits non-zero on any failure so issues surface in `systemctl --user --failed`.
