@@ -58,9 +58,24 @@ main() {
   export ARIADNEV_DEPLOY_CONTEXT=release
   "${SCRIPT_DIR}/compose-up.sh" --project production "$deployed_tag"
 
-  if systemctl --user list-unit-files ariadnev-feed-tunnel.service --no-legend 2>/dev/null \
-    | grep -q ariadnev-feed-tunnel.service; then
-    systemctl --user enable --now ariadnev-feed-tunnel.service
+  local unit_files_out
+  unit_files_out="$(systemctl --user list-unit-files ariadnev-feed.service ariadnev-feed-tunnel.service --no-legend 2>/dev/null || true)"
+  if grep -Eq 'ariadnev-feed(-tunnel)?\.service' <<< "$unit_files_out"; then
+    if ! grep -q 'ariadnev-feed-tunnel\.service' <<< "$unit_files_out"; then
+      local tunnel_unit="${SRV}/current/deploy/hp/systemd/ariadnev-feed-tunnel.service"
+      if [[ ! -f "$tunnel_unit" ]]; then
+        tunnel_unit="${SCRIPT_DIR}/systemd/ariadnev-feed-tunnel.service"
+      fi
+      if [[ -f "$tunnel_unit" ]]; then
+        systemctl --user link "$tunnel_unit"
+        systemctl --user daemon-reload
+      fi
+    fi
+
+    unit_files_out="$(systemctl --user list-unit-files ariadnev-feed-tunnel.service --no-legend 2>/dev/null || true)"
+    if grep -q 'ariadnev-feed-tunnel\.service' <<< "$unit_files_out"; then
+      systemctl --user enable --now ariadnev-feed-tunnel.service
+    fi
   fi
 
   TUNNEL_ENABLED_OK="true"
