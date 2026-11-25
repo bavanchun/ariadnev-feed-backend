@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-hp.md
-source_sha256: 981e47289cfebc538590234689021e5b4bdfcce7a872aa45b617607497c2b122
+source_sha256: d2f6e3159d40b3b6dcab48722f10fae1855223b7000a9f025e45ffe5d978bd2a
 ---
 
 # Vận hành backend trên máy HP
@@ -37,7 +37,7 @@ Tên Compose project và các mạng IPv4 cố định (tất cả nằm trong d
 | Cổng Grafana | `127.0.0.1:13000` | `127.0.0.1:13100` | Giao diện quan sát chỉ mở trên loopback (không mở cổng nào khác) |
 | Proxy tin cậy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (chỉ tin `cloudflared`) |
 
-Lưu lượng chỉ đi vào qua kết nối outbound của Cloudflare Tunnel trên `cloudflared` (`.10`) rồi chuyển tiếp qua mạng `edge` tới `api` (`.20:8080`). Không mở bất kỳ cổng inbound nào trên tường lửa máy chủ hay router, và các quy tắc `ufw route deny` chặn container trong dải `172.30.224.0/19` mở kết nối tới `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10` và `169.254.0.0/16` trong khi vẫn giữ DNS máy chủ tại `172.17.0.1:53` hoạt động bình thường.
+Lưu lượng chỉ đi vào qua kết nối outbound của Cloudflare Tunnel trên `cloudflared` (`.10`) rồi chuyển tiếp qua mạng `edge` tới `api` (`.20:8080`). Không mở bất kỳ cổng inbound nào trên tường lửa máy chủ hay router; bên cạnh các quy tắc `ufw route deny`, một systemd unit bền vững trên máy (`ariadnev-container-tailnet-drop.service`) chèn các quy tắc `FORWARD 1` chặn `172.30.224.0/19` mở kết nối tới `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10` và `169.254.0.0/16` vì chuỗi `ts-forward` của Tailscale đứng trước `DOCKER-USER`, đồng thời vẫn giữ DNS máy chủ tại `172.17.0.1:53` hoạt động bình thường.
 
 ## Quy tắc an toàn
 
@@ -65,7 +65,7 @@ Các tham chiếu phát triển cục bộ của AppHost (`ARIADNEV_WEB_CLIENT_S
 - **Hậu tố tùy chọn**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`.
 - **Slot xoay vòng chứng chỉ (chỉ có trong thời gian chuyển tiếp)**: `IDENTITY_SIGNING_PFX_PREVIOUS`, `IDENTITY_SIGNING_PFX_PREVIOUS_PASSWORD`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS_PASSWORD`, `DATA_PROTECTION_PFX_PREVIOUS`, `DATA_PROTECTION_PFX_PREVIOUS_PASSWORD`.
 
-Compose gắn các bí mật từ biến môi trường `DEPLOY_<suffix>` thành tệp dưới `/run/secrets/`. Vì Docker Compose 5.6.1 từ chối bí mật nguồn `environment:` khi đặt `read_only: true`, các dịch vụ nhận bí mật đặt `read_only: false` nhưng vẫn giữ `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: [/tmp]` và UID không phải root. Hai host .NET nạp `/run/secrets/` qua `SecretsDirectory=/run/secrets`, còn entrypoint của `rabbitmq` ghi `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) từ `/run/secrets/`.
+Compose gắn các bí mật từ biến môi trường `DEPLOY_<suffix>` thành tệp dưới `/run/secrets/`. Vì Docker Compose 5.6.1 từ chối bí mật nguồn `environment:` khi đặt `read_only: true`, các dịch vụ nhận bí mật đặt `read_only: false` nhưng vẫn giữ `no-new-privileges:true` (trong đó `api`, `ingestion`, `migrate`, `valkey` và `cloudflared` giữ thêm `cap_drop: [ALL]`, `tmpfs: [/tmp]` và UID không phải root, còn `postgres` và `rabbitmq` hạ quyền bên trong entrypoint). Hai host .NET nạp `/run/secrets/` qua `SecretsDirectory=/run/secrets`, còn entrypoint của `rabbitmq` ghi `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) từ `/run/secrets/`.
 
 ### Cấp phát ban đầu
 
@@ -83,7 +83,7 @@ Script kiểm tra sự tồn tại bằng `ak secrets get <ref> --json` (chỉ �
 
 ### Quy trình xoay vòng theo từng loại bí mật
 
-Dùng `--prefix ARIADNEV_PROD_ --environment production --project production` cho production hoặc `--prefix ARIADNEV_REHEARSAL_ --environment development --project rehearsal` cho diễn tập.
+Dùng `--prefix ARIADNEV_PROD_ --environment production --project production` (và xuất `ARIADNEV_DEPLOY_CONTEXT=release` khi gọi `compose-up.sh`) cho production, hoặc `--prefix ARIADNEV_REHEARSAL_ --environment development --project rehearsal` cho diễn tập.
 
 - **`POSTGRES_APP_PASSWORD` và `POSTGRES_SUPERUSER_PASSWORD`**:
   1. Đổi mật khẩu role đang chạy trong cơ sở dữ liệu trước, cập nhật tham chiếu vault bằng `--force` và dựng lại `PLATFORM_CONNECTION_STRING`:
@@ -119,11 +119,13 @@ Dùng `--prefix ARIADNEV_PROD_ --environment production --project production` ch
 
 Xoay vòng `WEB_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` và `CLOUDFLARE_TUNNEL_TOKEN` bằng cách cập nhật tham chiếu tương ứng trong `ak` (cùng phía client/nhà cung cấp tương ứng nếu có) rồi triển khai lại qua `compose-up.sh`.
 
+Quy trình xoay vòng mật khẩu đầu-cuối (`VALKEY_PASSWORD`) và chuyển tiếp chứng chỉ PKCS#12 (`IDENTITY_SIGNING_PFX`, xác nhận `/v1/.well-known/jwks` công bố đồng thời hai khóa qua slot `current` và `previous`) đã được kiểm chứng trên `ariadnev-feed-rehearsal`.
+
 ### Dấu nhắc phê duyệt `ak` và các điều kiện phải duyệt lại
 
 Quá trình khởi động cùng hệ thống và tự phục hồi khi gặp sự cố không bao giờ gọi `ak`. Các lượt triển khai có người vận hành bơm bí mật qua gói `age` tạm thời (`ak secrets bundle keygen`, `ak secrets bundle create` và `ak secrets run --bundle`, sau đó `shred -u` ngay khóa và gói), giúp loại bỏ giới hạn tối đa 16 cặp `--env` của `ak secrets run --env` trực tiếp.
 
-Khi `ak` yêu cầu phê duyệt exec-grant (mã thoát `8` khi đang chờ duyệt, `9` khi đang trong thời gian chờ cool-down), chạy `ak secrets approve` trong terminal của bạn cho `/usr/bin/docker` với đúng purpose (`ariadnev-feed-deploy` cho production, `ariadnev-feed-rehearsal` cho diễn tập) rồi chạy lại lệnh triển khai. Chọn **Allow for a while** sẽ cấp phép trong cửa sổ 24 giờ. Cần phê duyệt lại khi xảy ra một trong các thay đổi sau:
+Khi `ak` yêu cầu phê duyệt exec-grant (mã thoát `8` khi đang chờ duyệt, `9` khi đang trong thời gian chờ cool-down), chạy `ak secrets approve` trong terminal của bạn cho `/usr/bin/docker` với đúng purpose (`ariadnev-feed` cho production, `ariadnev-feed-rehearsal` cho diễn tập) rồi chạy lại lệnh triển khai. Chọn **Allow for a while** sẽ cấp phép trong cửa sổ 24 giờ. Cần phê duyệt lại khi xảy ra một trong các thay đổi sau:
 
 1. **Hết hạn 24 giờ** của lần phê duyệt **Allow for a while**.
 2. **Thay đổi chương trình gọi hoặc fingerprint** (ví dụ cập nhật wrapper gọi lệnh hoặc chạy từ một caller terminal khác).
@@ -187,7 +189,7 @@ bash deploy/hp/restore.sh <dump-file> --confirm-production-restore --project ari
 
 1. Tạo trước một bản sao lưu an toàn `pre-restore` (`backup.sh --reason pre-restore`).
 2. Dừng `api` và `ingestion` (`docker compose stop`, không cần bí mật).
-3. Xóa và tạo lại cơ sở dữ liệu `platform` thuộc sở hữu `ariadnev_app` (`dropdb --force platform`, `createdb -O ariadnev_app platform`).
+3. Ngắt các kết nối đang mở tới `platform` (`pg_terminate_backend`), rồi xóa và tạo lại cơ sở dữ liệu `platform` thuộc sở hữu `ariadnev_app` (`dropdb --if-exists -U postgres platform`, `createdb -U postgres -O ariadnev_app platform`).
 4. Khôi phục sạch bằng `pg_restore --no-owner --role=ariadnev_app -d platform`.
 5. Khởi động lại `api` và `ingestion` (`docker compose start`) và kiểm tra trạng thái khỏe mạnh qua `deploy/hp/wait-healthy.sh`.
 
@@ -218,7 +220,7 @@ Khi thực thi, `deploy-release.sh <tag> [--check]` bảo đảm các bước sa
 1. **Khả năng truy tới từ nhánh chính**: tải các tag, xác minh `<tag>` đi tới được từ `origin/main` (từ chối các tag chưa được hợp nhất vào `main`) và xác minh mọi worktree `~/srv/ariadnev-feed/releases/<tag>` hiện có đều sạch tại commit của tag.
 2. **Kiểm tra điều kiện tiên quyết (preflight)**: chạy `deploy/hp/preflight.sh` để xác thực Docker daemon, dung lượng đĩa trống, RAM khả dụng, khóa deploy, băm thực thi đã cấp quyền (khi `ak` cung cấp), cấu hình nắp máy `logind`, các tiến trình tự ngủ (idle daemon) và trạng thái tiết kiệm pin Wi-Fi. Khi truyền `--check`, `deploy-release.sh` dừng tại đây và in kế hoạch triển khai mà không làm thay đổi thư mục phát hành, tệp trạng thái hay các container đang chạy.
 3. **Sao lưu trước khi triển khai**: bất cứ khi nào volume `pg-data` đã tồn tại, tạo và kiểm tra bản sao lưu `pre-deploy` (`deploy/hp/backup.sh --project ariadnev-feed --reason pre-deploy`) trước khi áp dụng migration.
-4. **Worktree phát hành, migration, chuyển đổi nguyên tử và thiết lập unit**: checkout `<tag>` vào một detached git worktree tại `~/srv/ariadnev-feed/releases/<tag>`, build cục bộ các image `api` và `ingestion`, chạy `--ops migrate` đồng thời ghi kết quả vào `~/srv/ariadnev-feed/state/migration-applied`, chuyển đổi nguyên tử symlink `~/srv/ariadnev-feed/current` rồi cập nhật `state/previous-tag` và `state/deployed-tag`, khởi chạy stack production qua `compose-up.sh`, đợi container khỏe mạnh, cài đặt/cập nhật systemd user unit qua `install-units.sh` và kiểm tra `/v1/health` công khai chỉ khi `~/srv/ariadnev-feed/state/public-enabled` tồn tại (tự động rollback về `previous-tag` nếu bước sau chuyển đổi thất bại).
+4. **Worktree phát hành, migration, chuyển đổi nguyên tử và thiết lập unit**: checkout `<tag>` dưới `umask 022` vào một detached git worktree tại `~/srv/ariadnev-feed/releases/<tag>` (giữ các script và tệp cấu hình mount từ host đọc được bởi UID container không phải root như `postgres`, đồng thời duy trì quyền `0700`/`0600` cho `backups/`, `state/`, `deploy.log` và các tệp ghi đè bí mật), build cục bộ các image `api` và `ingestion`, chạy `--ops migrate` đồng thời ghi kết quả vào `~/srv/ariadnev-feed/state/migration-applied`, chuyển đổi nguyên tử symlink `~/srv/ariadnev-feed/current` rồi cập nhật `state/previous-tag` và `state/deployed-tag`, khởi chạy stack production qua `compose-up.sh`, đợi container khỏe mạnh, cài đặt/cập nhật systemd user unit qua `install-units.sh` và kiểm tra `/v1/health` công khai chỉ khi `~/srv/ariadnev-feed/state/public-enabled` tồn tại (tự động rollback về `previous-tag` nếu bước sau chuyển đổi thất bại).
 5. **Lưu giữ và nhật ký kiểm toán**: giữ lại **3** thư mục phát hành mới nhất dưới `~/srv/ariadnev-feed/releases/` cộng thêm bản phát hành được tham chiếu bởi `state/previous-tag` (không bao giờ xóa đích của `current` đang chạy), và ghi nối thêm một dòng duy nhất vào `~/srv/ariadnev-feed/state/deploy.log`.
 
 ## Rollback
@@ -255,10 +257,21 @@ Các container production và các timer sao lưu/kiểm tra khôi phục địn
    ```bash
    bash deploy/hp/install-units.sh
    ```
-3. **`ariadnev-feed.service`**: chạy `deploy/hp/wait-docker.sh <seconds>` để thăm dò socket Docker cho tới khi Docker sẵn sàng, khởi động tường minh 6 dịch vụ private (`postgres`, `rabbitmq`, `valkey`, `otel-lgtm`, `ingestion`, `api`) (tái sử dụng các container và điểm gắn `/run/secrets/*` hiện có mà không đọc bí mật từ vault `ak` lúc khởi động máy), rồi chạy `deploy/hp/wait-healthy.sh ariadnev-feed`.
+3. **`ariadnev-feed.service`**: chạy `deploy/hp/wait-docker.sh <seconds>` để thăm dò socket Docker cho tới khi Docker sẵn sàng, khởi động tường minh 6 dịch vụ private (`postgres`, `rabbitmq`, `valkey`, `otel-lgtm`, `ingestion`, `api`) (tái sử dụng các container và điểm gắn `/run/secrets/*` hiện có mà không đọc bí mật từ vault `ak` lúc khởi động máy), rồi chạy `deploy/hp/wait-healthy.sh --private-only ariadnev-feed 240` để bước khởi động private không bao giờ chờ khóa lẫn nhau trên `cloudflared` trước khi `ariadnev-feed-tunnel.service` chạy (đồng thời `deploy-release.sh`, `rollback.sh` và `restore.sh` cũng bỏ qua container `cloudflared` đang dừng khi `state/public-enabled` không tồn tại).
 4. **`ariadnev-feed-tunnel.service`**: quản lý container tunnel `cloudflared` sau khi `ariadnev-feed.service` đã chạy và được kiểm soát bởi `ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled`, nên tunnel chỉ tự khởi động cùng hệ thống khi trạng thái mở công khai đang bật.
 
-## Công tắc ngắt mở công khai
+## Tên miền công khai và tunnel
+
+### Cloudflare Tunnel và định tuyến
+
+- **Tunnel và bí mật trong vault**: production sử dụng Cloudflare Tunnel `ariadnev-feed-hp` chạy trong container `cloudflared` (`172.30.250.10`), xác thực bằng `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`environment: production`, `kind: token`).
+- **Tuyến ứng dụng công khai**: `feed-api.ariadnev.com` → `HTTP` `api:8080` trên mạng `edge` (`172.30.250.0/24`), kèm bản ghi DNS CNAME đi qua proxy Cloudflare.
+- **Quy tắc tại Cloudflare edge**:
+  - **Bỏ qua cache**: Cache Rule khớp hostname `feed-api.ariadnev.com` đặt ở chế độ **Bypass cache** (`cf-cache-status: DYNAMIC`).
+  - **Bắt buộc HTTPS**: Redirect Rule khớp hostname `feed-api.ariadnev.com` chuyển hướng HTTP sang HTTPS (`301 Moved Permanently`), cùng thiết lập Minimum TLS Version `1.2` trên toàn zone.
+- **Xoay vòng token tunnel**: tạo/xoay vòng token connector trong Cloudflare Zero Trust, lưu giá trị mới vào `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`ak secrets set ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN --environment production --kind token`), rồi chạy lại `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/hp/compose-up.sh --project production <tag>` để `cloudflared` nạp token mới.
+
+### Công tắc ngắt mở công khai
 
 `deploy/hp/tunnel-on.sh` và `deploy/hp/tunnel-off.sh` là hai script duy nhất sở hữu tệp `~/srv/ariadnev-feed/state/public-enabled`:
 
@@ -270,12 +283,19 @@ bash deploy/hp/tunnel-on.sh
 bash deploy/hp/tunnel-off.sh
 ```
 
-- **`tunnel-on.sh`**: tạo `~/srv/ariadnev-feed/state/public-enabled`, khởi chạy `cloudflared` trong `ariadnev-feed` với `ARIADNEV_DEPLOY_CONTEXT=release`, và bật/khởi động `ariadnev-feed-tunnel.service`.
+- **`tunnel-on.sh`**: tạo `~/srv/ariadnev-feed/state/public-enabled` (`0600`), khởi chạy `cloudflared` trong `ariadnev-feed` với `ARIADNEV_DEPLOY_CONTEXT=release`, tự động liên kết lại (`link`) `ariadnev-feed-tunnel.service` từ `current/deploy/hp/systemd/ariadnev-feed-tunnel.service` và tải lại `systemd --user` nếu thao tác tắt trước đó đã xóa liên kết unit, sau đó bật và khởi động `ariadnev-feed-tunnel.service`.
 - **`tunnel-off.sh`**: dừng container `cloudflared`, tắt và dừng `ariadnev-feed-tunnel.service`, đồng thời xóa `~/srv/ariadnev-feed/state/public-enabled` mà không xóa hay sửa đổi các container ứng dụng, dữ liệu cơ sở dữ liệu hay các Docker volume. Nhờ `state/public-enabled` đã bị xóa và `ariadnev-feed.service` chỉ khởi động tường minh 6 dịch vụ private, mọi lần triển khai, rollback và khởi động lại máy chủ sau đó không bao giờ vô tình mở lại tunnel.
 
-## Kiểm tra đăng nhập
+### Ghi chú kiểm tra thực tế và khả năng truy cập
 
-Kiểm tra luồng đăng nhập GitHub đầu-cuối trên production tại `https://feed.ariadnev.com` bằng lệnh:
+- **Endpoint Minimal API chỉ nhận `GET`**: `curl -I` gửi yêu cầu HTTP `HEAD` nên sẽ trả về `405` trên các route chỉ hỗ trợ `GET` như `/v1/feed/items`; hãy kiểm tra header bằng `curl -sS -D - -o /dev/null 'https://feed-api.ariadnev.com/v1/feed/items?limit=5'`.
+- **Cổng `8080` ở edge và trên máy HP**: Cloudflare edge lắng nghe HTTP trên cổng `8080` của hostname qua proxy và chuyển hướng `301` về `https://feed-api.ariadnev.com/`, trong khi trên máy HP cổng gốc `8080` vẫn đóng (`ss -ltnH`).
+
+## Đăng nhập trên production
+
+- **GitHub OAuth App riêng cho production**: `AriadnevFeed`, Homepage URL `https://feed.ariadnev.com`, Authorization callback URL `https://feed-api.ariadnev.com/v1/connect/github/callback`.
+- **Tham chiếu vault và xoay vòng bí mật**: lưu thông tin xác thực trong `ARIADNEV_PROD_GITHUB_CLIENT_ID` và `ARIADNEV_PROD_GITHUB_CLIENT_SECRET` (`environment: production`), và giữ `ARIADNEV_PROD_WEB_CLIENT_SECRET` đồng bộ với Workers secret (`WEB_CLIENT_SECRET`) của frontend BFF. Khi xoay vòng bí mật GitHub OAuth hoặc `WEB_CLIENT_SECRET`, hãy cập nhật cả ở nhà cung cấp/BFF bên ngoài lẫn `ak`, rồi triển khai lại bằng `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/hp/compose-up.sh --project production <tag>`.
+- **Kiểm tra đầu-cuối (`deploy/hp/sign-in-check.sh`)**: kiểm tra luồng đăng nhập GitHub trên production tại `https://feed.ariadnev.com` bằng lệnh:
 
 ```bash
 bash deploy/hp/sign-in-check.sh
@@ -286,6 +306,24 @@ Script hướng dẫn kiểm tra luồng Authorization Code + PKCE tương tác 
 - **Phạm vi cấp quyền thực thi riêng trên vault**: yêu cầu cấp quyền thực thi `ak` cho `/usr/bin/curl` dưới mục đích `ariadnev-feed-sign-in-check` (tách biệt với quyền cấp cho `/usr/bin/docker` khi triển khai) và truyền `ARIADNEV_PROD_WEB_CLIENT_SECRET` qua gói `age` tạm thời (`ak secrets run --bundle`). Bên trong lệnh gọi `curl` con, bí mật được nạp bằng `curl --variable %WEB_CLIENT_SECRET --expand-user` để không bao giờ xuất hiện trên `argv`.
 - **Nhập ẩn và không in token/bí mật**: đọc URL callback chuyển hướng ở chế độ ẩn (`read -rs`), tuyệt đối không in authorization code, PKCE verifier, access/refresh token hay client secret, kiểm tra hồ sơ đã xác thực qua `/v1/me`, thu hồi ngay refresh token vừa cấp và xóa hủy an toàn (`shred -u`) toàn bộ tệp tạm, khóa bundle và header bí mật khi thoát.
 - **Lưu ý khi frontend BFF đã chạy công khai**: nếu `https://feed.ariadnev.com/auth/callback` đã được phục vụ trực tiếp phía sau frontend BFF, `/v1/connect/token` có thể trả về `invalid_grant` vì BFF đã đổi authorization code dùng một lần trước đó. Hãy chạy bước kiểm tra này trước khi chuyển lưu lượng công khai sang BFF hoặc dán một callback URL mới được ghi lại trước khi BFF thực hiện trao đổi mã.
+
+## Công suất và dư địa tài nguyên
+
+Số liệu đo trực tiếp trên máy HP khi chạy đầy đủ 7 container production (`v0.3.1`, máy chủ `MemTotal: 7.4 GiB`, **`MemAvailable: 3.2 GiB` (`3,338,048 kB`)**, `SwapFree: 13 GiB`):
+
+| Dịch vụ | RSS đo thực tế | Giới hạn cấu hình | Ghi chú |
+|---|---|---|---|
+| `otel-lgtm` | `702.7 MiB` | `1 GiB` | Grafana, Loki, Tempo chỉ mở trên loopback `127.0.0.1:13000` |
+| `api` | `161.9 MiB` | `512 MiB` | .NET API + OpenIddict host |
+| `ingestion` | `151.8 MiB` | `384 MiB` | Worker thu thập feed |
+| `rabbitmq` | `126.8 MiB` | `512 MiB` | Broker trên mạng `data` |
+| `postgres` | `33.23 MiB` | `512 MiB` | PostgreSQL 18 + pgvector |
+| `cloudflared` | `24.42 MiB` | `128 MiB` | Kết nối Cloudflare Tunnel hướng ra ngoài |
+| `valkey` | `18.25 MiB` | `128 MiB` | Bộ nhớ đệm / lưu giới hạn tốc độ trong RAM |
+| **Tổng stack** | **~`1.19 GiB` (`1,219 MiB`)** | **`3.13 GiB` (`3,200 MiB`)** | **Còn 3.2 GiB `MemAvailable` trên máy HP** |
+
+- **Quy tắc dư địa cho worker**: khi stack production đang chạy trên HP, chỉ chạy tối đa một worker phát triển backend tại một thời điểm, và tuyệt đối không chạy Aspire AppHost hay build image nặng đồng thời với lượt triển khai hoặc kiểm tra khôi phục.
+- **Đo lại giới hạn tốc độ**: các tuyến REST ẩn danh áp dụng chính sách `"rest";q=120;w=60` (đã xác minh trả về HTTP `429`, `Retry-After` và các header `RateLimit` khi gửi dồn dập); cần đo lại giới hạn lưu lượng đã xác thực và lưu lượng đi qua BFF sau khi frontend BFF hoạt động công khai.
 
 ## Kiểm tra định kỳ máy chủ
 
@@ -299,7 +337,7 @@ bash deploy/hp/host-audit.sh
 
 - **Gói hệ điều hành chờ cập nhật**: chạy `checkupdates` để kiểm tra các bản cập nhật gói hệ thống hiện có.
 - **Cảnh báo bảo mật**: chạy `arch-audit --upgradable` để phát hiện các cảnh báo bảo mật chưa vá ảnh hưởng tới gói đã cài.
-- **Hạn dùng chứng chỉ trong vault**: chỉ truy vấn siêu dữ liệu (`ak secrets get <ref> --json`, không bao giờ giải mã giá trị bí mật) cho các chứng chỉ production đã cấu hình và báo lỗi nếu bất kỳ chứng chỉ nào hết hạn trong vòng 60 ngày.
+- **Hạn dùng chứng chỉ trong vault**: chỉ truy vấn siêu dữ liệu (`ak secrets get <ref> --json`, đọc `data.profile.expiresAt.value` và fallback về `data.expiresAt` phẳng, không bao giờ giải mã giá trị bí mật) cho các chứng chỉ production đã cấu hình và báo lỗi nếu bất kỳ chứng chỉ nào hết hạn trong vòng 60 ngày.
 - **Các bất biến sẵn sàng của máy notebook**: xác nhận chính sách gập nắp `logind` là `ignore`, không có daemon ngủ khi rảnh nào đang hoạt động, và chế độ tiết kiệm điện Wi-Fi `wlo1` đang tắt (`off`).
 
 Script ghi bản tóm tắt trạng thái không chứa bí mật vào `~/srv/ariadnev-feed/state/host-audit.txt` và thoát với mã khác 0 khi có bất kỳ lỗi nào để sự cố hiển thị trong `systemctl --user --failed`.
