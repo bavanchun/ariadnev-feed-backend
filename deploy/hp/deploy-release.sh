@@ -304,7 +304,7 @@ EOF
   export ARIADNEV_DEPLOY_CONTEXT=release
 
   if [[ "$worktree_status" == "create" ]]; then
-    git -C "$source_dir" worktree add --detach "$worktree" "$COMMIT"
+    (umask 022 && git -C "$source_dir" worktree add --detach "$worktree" "$COMMIT")
   fi
 
   docker build --target api -t "ariadnev-feed-api:${TAG}" \
