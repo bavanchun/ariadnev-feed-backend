@@ -1,11 +1,23 @@
 # Changelog
 
+## v0.3.3
+
+
+### Fixes
+
+- Ignore stopped cloudflared in private health waits
+
 ## v0.3.2
 
 
 ### Fixes
 
 - Relink tunnel user unit before enabling
+
+
+### Maintenance
+
+- Update changelog for v0.3.2
 
 ## v0.3.1
 

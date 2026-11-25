@@ -3,17 +3,40 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: wait-healthy.sh <project-name> [timeout-seconds]
+Usage: wait-healthy.sh [--private-only] <project-name> [timeout-seconds]
 EOF
   exit 2
 }
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
+PRIVATE_ONLY="false"
+positional=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --private-only)
+      PRIVATE_ONLY="true"
+      shift
+      ;;
+    -h|--help)
+      usage
+      ;;
+    -*)
+      printf 'Unknown option "%s".\n' "$1" >&2
+      usage
+      ;;
+    *)
+      positional+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#positional[@]} -lt 1 || ${#positional[@]} -gt 2 ]]; then
   usage
 fi
 
-PROJECT_NAME="$1"
-TIMEOUT_SECONDS="${2:-120}"
+PROJECT_NAME="${positional[0]}"
+TIMEOUT_SECONDS="${positional[1]:-120}"
+SRV="${ARIADNEV_SRV_ROOT:-${HOME}/srv/ariadnev-feed}"
 
 if [[ -z "$PROJECT_NAME" ]]; then
   usage
@@ -42,6 +65,14 @@ while true; do
       IFS='|' read -r svc status health exit_code <<< "$info"
       if [[ "$svc" == "migrate" && "$status" == "exited" && "$exit_code" == "0" ]]; then
         continue
+      fi
+      if [[ "$svc" == "cloudflared" ]]; then
+        if [[ "$PRIVATE_ONLY" == "true" ]]; then
+          continue
+        fi
+        if [[ "$PROJECT_NAME" == "ariadnev-feed" && ! -f "${SRV}/state/public-enabled" && "$status" != "running" ]]; then
+          continue
+        fi
       fi
       summary_lines+=("${svc}:${status}:${health}")
       if [[ "$status" != "running" ]]; then

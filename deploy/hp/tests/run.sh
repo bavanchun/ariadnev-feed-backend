@@ -519,6 +519,8 @@ run_static_release_checks() {
   if grep -Eq '^ExecStart=.*cloudflared' "${HP_DIR}/systemd/ariadnev-feed.service"; then
     fail "ariadnev-feed.service must not start cloudflared"
   fi
+  grep -Fq 'ExecStartPost=%h/srv/ariadnev-feed/current/deploy/hp/wait-healthy.sh --private-only ariadnev-feed 240' "${HP_DIR}/systemd/ariadnev-feed.service" \
+    || fail "ariadnev-feed.service does not pass --private-only to wait-healthy.sh"
   grep -Fq 'ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled' "${HP_DIR}/systemd/ariadnev-feed-tunnel.service" \
     || fail "ariadnev-feed-tunnel.service missing public-enabled ConditionPathExists"
   grep -Fq 'ExecStart=/usr/bin/docker compose -p ariadnev-feed start cloudflared' "${HP_DIR}/systemd/ariadnev-feed-tunnel.service" \
@@ -626,6 +628,10 @@ case "${1:-}" in
     fi
     ;;
   ps)
+    has_all=false
+    for arg in "$@"; do
+      [[ "$arg" == "-a" || "$arg" == "--all" ]] && has_all=true
+    done
     if [[ "$*" == *"service=postgres"* ]]; then
       if [[ -f "${state_dir}/pg-data-exists" ]]; then
         printf 'stub-postgres-cid\n'
@@ -633,13 +639,19 @@ case "${1:-}" in
     elif [[ "$*" == *"service=cloudflared"* ]]; then
       if [[ -f "${state_dir}/cloudflared-running" ]]; then
         printf 'stub-cloudflared-cid\n'
+      elif [[ "$has_all" == "true" && -f "${state_dir}/cloudflared-exists" ]]; then
+        printf 'stub-cloudflared-cid\n'
       fi
-    elif [[ -f "${state_dir}/stack-started" ]]; then
-      printf 'stub-api-cid\n'
-      if [[ -f "${state_dir}/pg-data-exists" ]]; then
-        printf 'stub-postgres-cid\n'
+    else
+      if [[ -f "${state_dir}/stack-started" ]]; then
+        printf 'stub-api-cid\n'
+        if [[ -f "${state_dir}/pg-data-exists" ]]; then
+          printf 'stub-postgres-cid\n'
+        fi
       fi
       if [[ -f "${state_dir}/cloudflared-running" ]]; then
+        printf 'stub-cloudflared-cid\n'
+      elif [[ "$has_all" == "true" && -f "${state_dir}/cloudflared-exists" ]]; then
         printf 'stub-cloudflared-cid\n'
       fi
     fi
@@ -647,20 +659,31 @@ case "${1:-}" in
     ;;
   inspect)
     if [[ "$*" == *"com.docker.compose.service"* ]]; then
-      if [[ -f "${state_dir}/unhealthy-now" ]]; then
-        case "$*" in
-          *stub-api-cid*) printf 'api|running|unhealthy|0\n' ;;
-          *stub-postgres-cid*) printf 'postgres|running|healthy|0\n' ;;
-          *stub-cloudflared-cid*) printf 'cloudflared|running|healthy|0\n' ;;
-          *) printf 'api|running|unhealthy|0\n' ;;
-        esac
-      else
-        case "$*" in
-          *stub-postgres-cid*) printf 'postgres|running|healthy|0\n' ;;
-          *stub-cloudflared-cid*) printf 'cloudflared|running|healthy|0\n' ;;
-          *) printf 'api|running|healthy|0\n' ;;
-        esac
-      fi
+      case "$*" in
+        *stub-postgres-cid*)
+          if [[ -f "${state_dir}/stack-started" ]]; then
+            printf 'postgres|running|healthy|0\n'
+          else
+            printf 'postgres|exited|unhealthy|0\n'
+          fi
+          ;;
+        *stub-cloudflared-cid*)
+          if [[ -f "${state_dir}/cloudflared-running" && ! -f "${state_dir}/cloudflared-unhealthy" ]]; then
+            printf 'cloudflared|running|healthy|0\n'
+          else
+            printf 'cloudflared|exited|unhealthy|0\n'
+          fi
+          ;;
+        *)
+          if [[ -f "${state_dir}/unhealthy-now" ]]; then
+            printf 'api|running|unhealthy|0\n'
+          elif [[ -f "${state_dir}/stack-started" ]]; then
+            printf 'api|running|healthy|0\n'
+          else
+            printf 'api|exited|unhealthy|0\n'
+          fi
+          ;;
+      esac
     elif [[ "$*" == *"State.Status"* ]]; then
       printf 'running\n'
     else
@@ -734,16 +757,21 @@ case "${1:-}" in
         rm -f "${state_dir}/unhealthy-now"
       fi
       if [[ "$has_cloudflared" == "true" || "$has_public" == "true" ]]; then
+        : > "${state_dir}/cloudflared-exists"
         : > "${state_dir}/cloudflared-running"
       fi
     elif [[ "$has_start" == "true" ]]; then
-      : > "${state_dir}/stack-started"
       if [[ "$has_cloudflared" == "true" ]]; then
+        : > "${state_dir}/cloudflared-exists"
         : > "${state_dir}/cloudflared-running"
+      else
+        : > "${state_dir}/stack-started"
       fi
     elif [[ "$has_stop" == "true" || "$has_rm" == "true" ]]; then
       if [[ "$has_cloudflared" == "true" ]]; then
         rm -f "${state_dir}/cloudflared-running"
+      else
+        rm -f "${state_dir}/stack-started" "${state_dir}/cloudflared-running"
       fi
     fi
     exit 0
@@ -1081,6 +1109,101 @@ SH
   grep -Eq 'tag=v0\.3\.5 .*result=failed' "${srv_root}/state/deploy.log" \
     || fail "Failed v0.3.5 deploy did not append result=failed entry to state/deploy.log"
   pass "deploy-release.sh post-switch health failure triggered automatic rollback to v0.3.4"
+
+  local wh_tmp wh_bin wh_srv
+  wh_tmp="${STATIC_RELEASE_TMP}/wait-healthy-matrix"
+  wh_bin="${wh_tmp}/bin"
+  wh_srv="${wh_tmp}/srv"
+  mkdir -p "$wh_bin" "${wh_srv}/state"
+  chmod 0700 "$wh_tmp" "${wh_srv}" "${wh_srv}/state"
+  cat > "${wh_bin}/docker" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  ps)
+    printf 'cid-api\ncid-cloudflared\n'
+    ;;
+  inspect)
+    cid="${@: -1}"
+    if [[ "$cid" == "cid-api" ]]; then
+      if [[ "${STUB_API_UNHEALTHY:-0}" == "1" ]]; then
+        printf 'api|running|unhealthy|0\n'
+      else
+        printf 'api|running|healthy|0\n'
+      fi
+    elif [[ "$cid" == "cid-cloudflared" ]]; then
+      printf 'cloudflared|exited|unhealthy|0\n'
+    fi
+    ;;
+esac
+SH
+  chmod 0755 "${wh_bin}/docker"
+
+  PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null \
+    || fail "wait-healthy.sh failed on stopped cloudflared while state/public-enabled is absent"
+  if STUB_API_UNHEALTHY=1 PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" \
+    bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null 2>&1; then
+    fail "wait-healthy.sh --private-only succeeded despite unhealthy api container"
+  fi
+  if PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" \
+    bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed-rehearsal 2 >/dev/null 2>&1; then
+    fail "wait-healthy.sh skipped exited cloudflared for non-production project without --private-only"
+  fi
+  : > "${wh_srv}/state/public-enabled"
+  if PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null 2>&1; then
+    fail "wait-healthy.sh succeeded on exited cloudflared while state/public-enabled is present"
+  fi
+  PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
+    || fail "wait-healthy.sh --private-only failed when cloudflared was exited"
+  pass "wait-healthy.sh handles stopped cloudflared, unhealthy api, rehearsal scope, and --private-only cleanly"
+
+  # 4-matrix proof: deploy and reboot-style unit start with tunnel OFF and with tunnel ON
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "matrix setup failed to clear public-enabled"
+  [[ -f "${stub_state}/cloudflared-exists" && ! -f "${stub_state}/cloudflared-running" ]] \
+    || fail "matrix setup expected existing stopped cloudflared container"
+
+  # Case 1: Deploy with tunnel OFF (exited cloudflared present)
+  env "${rel_env[@]}" ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 bash "${HP_DIR}/deploy-release.sh" v0.3.4 >/dev/null \
+    || fail "Matrix case 1 (deploy with tunnel OFF and stopped cloudflared) failed"
+  [[ ! -e "${srv_root}/state/public-enabled" && ! -f "${stub_state}/cloudflared-running" ]] \
+    || fail "Matrix case 1 unexpectedly enabled public tunnel"
+
+  # Case 2: Deploy with tunnel ON
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  [[ -f "${srv_root}/state/public-enabled" && -f "${stub_state}/cloudflared-running" ]] \
+    || fail "Matrix case 2 tunnel-on setup failed"
+  env "${rel_env[@]}" ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 bash "${HP_DIR}/deploy-release.sh" v0.3.4 >/dev/null \
+    || fail "Matrix case 2 (deploy with tunnel ON) failed"
+  [[ -f "${srv_root}/state/public-enabled" && -f "${stub_state}/cloudflared-running" ]] \
+    || fail "Matrix case 2 lost active tunnel after deploy"
+
+  # Case 3: Reboot-style unit start with tunnel OFF
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" docker compose -p ariadnev-feed stop >/dev/null
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" \
+    docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion >/dev/null
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" ARIADNEV_SRV_ROOT="$srv_root" \
+    bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
+    || fail "Matrix case 3 (reboot-style unit start with tunnel OFF) failed"
+  [[ ! -e "${srv_root}/state/public-enabled" && ! -f "${stub_state}/cloudflared-running" ]] \
+    || fail "Matrix case 3 unexpectedly started cloudflared with public-enabled absent"
+
+  # Case 4: Reboot-style unit start with tunnel ON (private unit finishes while cloudflared still exited, then tunnel unit starts it)
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" docker compose -p ariadnev-feed stop >/dev/null
+  [[ ! -f "${stub_state}/stack-started" && ! -f "${stub_state}/cloudflared-running" && -f "${stub_state}/cloudflared-exists" ]] \
+    || fail "Matrix case 4 pre-reboot stop did not stop all containers"
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" \
+    docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion >/dev/null
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" ARIADNEV_SRV_ROOT="$srv_root" \
+    bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
+    || fail "Matrix case 4 (reboot-style private unit health wait before tunnel start) failed"
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" docker compose -p ariadnev-feed start cloudflared >/dev/null
+  PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" ARIADNEV_SRV_ROOT="$srv_root" \
+    bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null \
+    || fail "Matrix case 4 (post-tunnel full health wait) failed"
+  pass "4-matrix deploy and reboot-style unit start checks passed for tunnel OFF and tunnel ON"
 }
 
 run_static_audit_and_signin_checks() {
