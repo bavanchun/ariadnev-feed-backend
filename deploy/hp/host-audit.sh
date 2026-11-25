@@ -132,6 +132,9 @@ if not isinstance(payload, dict):
 candidates = []
 data = payload.get("data")
 if isinstance(data, dict):
+    profile = data.get("profile")
+    if isinstance(profile, dict):
+        candidates.append(profile)
     candidates.append(data)
 candidates.append(payload)
 
@@ -139,6 +142,8 @@ expires_raw = None
 for obj in candidates:
     for key in ("expiresAt", "expires_at"):
         val = obj.get(key)
+        if isinstance(val, dict):
+            val = val.get("value")
         if isinstance(val, str) and val.strip():
             expires_raw = val.strip()
             break
