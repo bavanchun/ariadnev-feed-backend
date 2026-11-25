@@ -920,6 +920,14 @@ SH
   env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" v0.3.0 >/dev/null
   [[ -L "${srv_root}/current" ]] || fail "Initial deploy did not create current symlink"
   [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.0" ]] || fail "current symlink does not target releases/v0.3.0"
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/postgres/init-app-role.sh")" == "755" ]] \
+    || fail "init-app-role.sh inside releases/v0.3.0 must be mode 755 for postgres container UID"
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/rabbitmq/entrypoint.sh")" == "755" ]] \
+    || fail "rabbitmq entrypoint.sh inside releases/v0.3.0 must be mode 755"
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/otel-lgtm/loki-config.yaml")" == "644" ]] \
+    || fail "loki-config.yaml inside releases/v0.3.0 must be mode 644"
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/otel-lgtm/tempo-config.yaml")" == "644" ]] \
+    || fail "tempo-config.yaml inside releases/v0.3.0 must be mode 644"
   [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.0" ]] || fail "state/deployed-tag is not v0.3.0 after initial deploy"
   [[ "$(<"${srv_root}/state/migration-applied")" == yes* ]] || fail "state/migration-applied did not start with yes on initial deploy"
   [[ -s "${srv_root}/state/deploy.log" ]] || fail "state/deploy.log missing or empty after initial deploy"
@@ -1155,7 +1163,11 @@ sys.stdout.write(json.dumps({
     "schema_version": 1,
     "data": {
         "ref": ref,
-        "expiresAt": expires_at,
+        "profile": {
+            "expiresAt": {
+                "value": expires_at,
+            },
+        },
     },
 }) + "\n")
 PY

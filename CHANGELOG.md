@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.1
+
+
+### Fixes
+
+- Preserve readable release worktree modes and read nested cert expiry
+
 ## v0.3.0
 
 
@@ -29,6 +36,8 @@
 - Run workflows on self-hosted runners with draft PR gating (#39)
 
 - Add pinned container images for the api and ingestion hosts (#40)
+
+- Generate the 0.3.0 changelog
 
 ## v0.2.0
 
