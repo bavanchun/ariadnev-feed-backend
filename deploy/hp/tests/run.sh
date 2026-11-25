@@ -781,13 +781,34 @@ SH
 set -euo pipefail
 state_dir="${STUB_STATE:?STUB_STATE must be set}"
 case "$*" in
-  *"list-unit-files"*"ariadnev-feed-tunnel.service"*)
-    printf 'ariadnev-feed-tunnel.service enabled\n'
+  *"link"*"ariadnev-feed.service"*)
+    : > "${state_dir}/feed-unit-linked"
+    ;;
+  *"link"*"ariadnev-feed-tunnel.service"*)
+    : > "${state_dir}/tunnel-unit-linked"
+    ;;
+  *"list-unit-files"*)
+    matched=0
+    if [[ "$*" == *"ariadnev-feed.service"* && -f "${state_dir}/feed-unit-linked" ]]; then
+      printf 'ariadnev-feed.service enabled\n'
+      matched=1
+    fi
+    if [[ "$*" == *"ariadnev-feed-tunnel.service"* && -f "${state_dir}/tunnel-unit-linked" ]]; then
+      printf 'ariadnev-feed-tunnel.service enabled\n'
+      matched=1
+    fi
+    if [[ "$matched" -eq 0 ]]; then
+      exit 1
+    fi
     ;;
   *"enable --now"*".timer"*)
     : > "${state_dir}/timers-enabled-now"
     ;;
   *"start"*"ariadnev-feed-tunnel.service"*|*"enable --now"*"ariadnev-feed-tunnel.service"*)
+    if [[ ! -f "${state_dir}/tunnel-unit-linked" ]]; then
+      printf 'stub error: ariadnev-feed-tunnel.service is not linked\n' >&2
+      exit 1
+    fi
     : > "${state_dir}/tunnel-unit-started"
     ;;
   *"start"*"ariadnev-feed.service"*)
@@ -796,7 +817,10 @@ case "$*" in
       exit 1
     fi
     ;;
-  *"stop"*"ariadnev-feed-tunnel.service"*|*"disable --now"*"ariadnev-feed-tunnel.service"*)
+  *"disable --now"*"ariadnev-feed-tunnel.service"*)
+    rm -f "${state_dir}/tunnel-unit-started" "${state_dir}/tunnel-unit-linked"
+    ;;
+  *"stop"*"ariadnev-feed-tunnel.service"*)
     rm -f "${state_dir}/tunnel-unit-started"
     ;;
   *"is-active"*"ariadnev-feed-tunnel.service"*)
@@ -984,6 +1008,8 @@ SH
   env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
   [[ -f "${srv_root}/state/public-enabled" ]] || fail "tunnel-on.sh did not create state/public-enabled"
   [[ "$(stat -c '%a' "${srv_root}/state/public-enabled")" == "600" ]] || fail "state/public-enabled is not mode 0600"
+  [[ -f "${stub_state}/tunnel-unit-linked" ]] || fail "tunnel-on.sh did not re-link ariadnev-feed-tunnel.service"
+  [[ -f "${stub_state}/tunnel-unit-started" ]] || fail "tunnel-on.sh did not enable and start ariadnev-feed-tunnel.service"
 
   local log_lines_before=0
   if [[ -f "${stub_state}/docker.log" ]]; then
@@ -991,6 +1017,8 @@ SH
   fi
   env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
   [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "tunnel-off.sh did not remove state/public-enabled"
+  [[ ! -e "${stub_state}/tunnel-unit-started" ]] || fail "tunnel-off.sh did not stop ariadnev-feed-tunnel.service"
+  [[ ! -e "${stub_state}/tunnel-unit-linked" ]] || fail "tunnel-off.sh stub expected disable to unlink ariadnev-feed-tunnel.service"
 
   local banned_d banned_rv banned_vr banned_vp banned_sp banned_pat
   banned_d="d""own"
@@ -1003,6 +1031,12 @@ SH
     fail "tunnel-off.sh invoked forbidden docker command"
   fi
   [[ -f "${stub_state}/timers-enabled-now" ]] || fail "install-units.sh did not run enable --now on timer units"
+
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  [[ -f "${stub_state}/tunnel-unit-linked" ]] || fail "tunnel-on.sh after tunnel-off.sh did not re-link ariadnev-feed-tunnel.service"
+  [[ -f "${stub_state}/tunnel-unit-started" ]] || fail "tunnel-on.sh after tunnel-off.sh did not start ariadnev-feed-tunnel.service"
+  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "second tunnel-off.sh did not remove state/public-enabled"
 
   if STUB_FAIL_COMPOSE_UP=1 env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null 2>&1; then
     fail "tunnel-on.sh succeeded when compose-up.sh failed"

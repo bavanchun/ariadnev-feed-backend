@@ -1,11 +1,23 @@
 # Changelog
 
+## v0.3.2
+
+
+### Fixes
+
+- Relink tunnel user unit before enabling
+
 ## v0.3.1
 
 
 ### Fixes
 
 - Preserve readable release worktree modes and read nested cert expiry
+
+
+### Maintenance
+
+- Generate the 0.3.1 changelog
 
 ## v0.3.0
 
