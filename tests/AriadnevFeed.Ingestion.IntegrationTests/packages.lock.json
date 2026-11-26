@@ -728,6 +728,9 @@
           "OpenTelemetry.Instrumentation.Runtime": "[1.21.0, )"
         }
       },
+      "AriadnevFeed.Tests.GitHubStandIn": {
+        "type": "Project"
+      },
       "AngleSharp": {
         "type": "CentralTransitive",
         "requested": "[1.10.5, )",

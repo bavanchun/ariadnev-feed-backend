@@ -6,6 +6,7 @@
     <Compile Include="../Support/PlatformContainers.cs" Link="PlatformContainers.cs" />
     <Content Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/AriadnevFeed.Ingestion/AriadnevFeed.Ingestion.csproj" />
+    <ProjectReference Include="../Support/GitHubStandIn/GitHubStandIn.csproj" />
     <PackageReference Include="Grpc.HealthCheck" />
     <PackageReference Include="Grpc.Net.Client" />
     <PackageReference Include="xunit.v3" />

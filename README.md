@@ -167,6 +167,13 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
 ```
 
+- **Development feed seeding (`--seed-feed`)**: Development-only option (requires `--github-stand-in`; both options fail outside `Development`) that serves a 30-entry fixture RSS 2.0 feed from the stand-in at `/feeds/development.xml` and wires `AriadnevFeed.Ingestion` (`Ingestion:AllowPrivateAddresses=true`, source `stand-in-development-feed`) so `GET /v1/feed/items` spans two pages at the default `limit=20` with a `_links.next` cursor:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
+```
+
 - **Real GitHub sign-in (local development OAuth App)**: export `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GITHUB_OAUTH_CLIENT_SECRET` (or the `Parameters__*` POSIX aliases mapped by `SecretParameterAliases`) silently in your interactive shell, then start the AppHost:
 
 ```bash

@@ -1,9 +1,22 @@
 using AriadnevFeed.AppHost;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.Hosting;
 
 var useGitHubStandIn = args.Contains("--github-stand-in", StringComparer.Ordinal);
+var seedFeed = args.Contains("--seed-feed", StringComparer.Ordinal);
 var builder = DistributedApplication.CreateBuilder(args);
+
+if ((useGitHubStandIn || seedFeed) && !builder.Environment.IsDevelopment())
+{
+    throw new InvalidOperationException("The --github-stand-in and --seed-feed options can only be used in the Development environment.");
+}
+
+if (seedFeed && !useGitHubStandIn)
+{
+    throw new InvalidOperationException("The --seed-feed option requires --github-stand-in.");
+}
+
 SecretParameterAliases.Apply(builder.Configuration, Environment.GetEnvironmentVariable);
 
 const string postgresImage = "pgvector/pgvector";
@@ -91,6 +104,23 @@ if (useGitHubStandIn)
         .WithEnvironment("Identity__GitHub__AuthorizationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/authorize"))
         .WithEnvironment("Identity__GitHub__TokenEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/access_token"))
         .WithEnvironment("Identity__GitHub__UserInformationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/user"));
+
+    if (seedFeed)
+    {
+        ingestion.WaitFor(standIn)
+            .WithEnvironment("Ingestion__AllowPrivateAddresses", "true")
+            .WithEnvironment("Ingestion__Sources__1__Key", "stand-in-development-feed")
+            .WithEnvironment("Ingestion__Sources__1__Name", "Stand-in Development Feed")
+            .WithEnvironment("Ingestion__Sources__1__FeedUrl", ReferenceExpression.Create($"{standInEndpoint}/feeds/development.xml"))
+            .WithEnvironment("Ingestion__Sources__1__SiteUrl", "https://standin.example.com/")
+            .WithEnvironment("Ingestion__Sources__1__Language", "en")
+            .WithEnvironment("Ingestion__Sources__1__PollIntervalMinutes", "15")
+            .WithEnvironment("Ingestion__Sources__1__ApprovedOn", "2026-11-26")
+            .WithEnvironment("Ingestion__Sources__1__Licence", "CC0-1.0")
+            .WithEnvironment("Ingestion__Sources__1__TermsUrl", "https://standin.example.com/terms")
+            .WithEnvironment("Ingestion__Sources__1__ExcerptPermitted", "true")
+            .WithEnvironment("Ingestion__Sources__1__ExcerptMaxLength", "500");
+    }
 }
 else
 {

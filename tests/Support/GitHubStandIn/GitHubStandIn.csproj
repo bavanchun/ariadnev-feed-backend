@@ -3,4 +3,9 @@
     <AssemblyName>AriadnevFeed.Tests.GitHubStandIn</AssemblyName>
     <RootNamespace>AriadnevFeed.Tests.GitHubStandIn</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures\development-feed.xml">
+      <LogicalName>AriadnevFeed.Tests.GitHubStandIn.Fixtures.development-feed.xml</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
 </Project>
