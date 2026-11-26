@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Stand-in Development Feed</title>
+    <link>https://standin.example.com/</link>
+    <description>Fixture RSS 2.0 feed served by the local development stand-in to exercise multi-page cursor pagination.</description>
+    <item>
+      <guid isPermaLink="false">dev-seed-01</guid>
+      <title>Zero-downtime PostgreSQL migrations with expand-and-contract</title>
+      <link>https://standin.example.com/posts/dev-seed-01</link>
+      <pubDate>Thu, 26 Nov 2026 08:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>How to split non-null additions and column drops across releases so rolling workers never break.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-02</guid>
+      <title>Thiết kế outbox giao dịch với PostgreSQL và RabbitMQ</title>
+      <link>https://standin.example.com/posts/dev-seed-02</link>
+      <pubDate>Thu, 26 Nov 2026 07:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Ghi bản ghi sự kiện trong cùng giao dịch dữ liệu và phát lại có xác nhận giúp tránh mất thông điệp.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-03</guid>
+      <title>Cursor keyset pagination without offset drift</title>
+      <link>https://standin.example.com/posts/dev-seed-03</link>
+      <pubDate>Thu, 26 Nov 2026 06:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Pairing descending timestamps with UUID v7 identifiers keeps page boundaries stable while new items arrive.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-04</guid>
+      <title>Kiểm tra địa chỉ mạng trước khi tải RSS từ máy chủ</title>
+      <link>https://standin.example.com/posts/dev-seed-04</link>
+      <pubDate>Thu, 26 Nov 2026 05:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Chặn dải loopback và mạng nội bộ ở tầng kết nối TCP để ngăn SSRF qua chuyển hướng HTTP.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-05</guid>
+      <title>Content negotiation between HAL-FORMS and HAL</title>
+      <link>https://standin.example.com/posts/dev-seed-05</link>
+      <pubDate>Thu, 26 Nov 2026 04:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Computing strong ETags over both media type and body lets caches serve distinct representations safely.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-06</guid>
+      <title>Rotating OpenIddict certificates without dropping active sessions</title>
+      <link>https://standin.example.com/posts/dev-seed-06</link>
+      <pubDate>Thu, 26 Nov 2026 03:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Keep previous signing and Data Protection certificates active for one full token window before retiring them.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-07</guid>
+      <title>Tối ưu bộ nhớ cho dịch vụ .NET chiseled trong container</title>
+      <link>https://standin.example.com/posts/dev-seed-07</link>
+      <pubDate>Thu, 26 Nov 2026 02:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Chạy container không quyền root trên ảnh nền tối giản và dùng health probe riêng không cần curl.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-08</guid>
+      <title>Bounded in-memory rate limiters with per-subject buckets</title>
+      <link>https://standin.example.com/posts/dev-seed-08</link>
+      <pubDate>Thu, 26 Nov 2026 01:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Keying REST buckets by bearer subject and normalizing IPv6 addresses to /64 avoids BFF bottlenecks.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-09</guid>
+      <title>Tracing distributed ingestion jobs across RabbitMQ boundaries</title>
+      <link>https://standin.example.com/posts/dev-seed-09</link>
+      <pubDate>Thu, 26 Nov 2026 00:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Propagating W3C traceparent headers through the outbox links HTTP polling spans to consumer updates.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-10</guid>
+      <title>Xác thực bản sao lưu pg_dump tự động hằng tuần</title>
+      <link>https://standin.example.com/posts/dev-seed-10</link>
+      <pubDate>Wed, 25 Nov 2026 23:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Khôi phục thử vào cơ sở dữ liệu tạm và đối chiếu số lượng bản ghi giúp chắc chắn bản sao lưu dùng được.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-11</guid>
+      <title>Conditional HTTP polling with ETag and Last-Modified validators</title>
+      <link>https://standin.example.com/posts/dev-seed-11</link>
+      <pubDate>Wed, 25 Nov 2026 22:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Persisting upstream validators avoids downloading unchanged XML payloads while keeping schedule jitter predictable.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-12</guid>
+      <title>Idempotent inbox consumers under broker redelivery</title>
+      <link>https://standin.example.com/posts/dev-seed-12</link>
+      <pubDate>Wed, 25 Nov 2026 21:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Recording message identifiers inside the read-model transaction prevents duplicate feed rows on retry.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-13</guid>
+      <title>Bảo vệ endpoint sẵn sàng trên listener nội bộ riêng</title>
+      <link>https://standin.example.com/posts/dev-seed-13</link>
+      <pubDate>Wed, 25 Nov 2026 20:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Tách cổng /v1/health/ready khỏi cổng công khai để probe phụ thuộc không bị lạm dụng từ bên ngoài.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-14</guid>
+      <title>Deterministic XML parsing without DTD expansion</title>
+      <link>https://standin.example.com/posts/dev-seed-14</link>
+      <pubDate>Wed, 25 Nov 2026 19:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Disabling DTD processing and capping total characters protects ingestion workers from malformed feeds.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-15</guid>
+      <title>Strict forwarded header trust for tunneled deployments</title>
+      <link>https://standin.example.com/posts/dev-seed-15</link>
+      <pubDate>Wed, 25 Nov 2026 18:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Restricting proxy trust to a single /32 connector address preserves HTTPS discovery without spoofing risk.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-16</guid>
+      <title>Quản lý khóa bí mật theo tệp trong thư mục /run/secrets</title>
+      <link>https://standin.example.com/posts/dev-seed-16</link>
+      <pubDate>Wed, 25 Nov 2026 17:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Nạp cấu hình theo tên tệp ở cuối chuỗi cấu hình giúp giữ sạch biến môi trường và nhật ký khởi động.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-17</guid>
+      <title>Locking .NET package graphs with Central Package Management</title>
+      <link>https://standin.example.com/posts/dev-seed-17</link>
+      <pubDate>Wed, 25 Nov 2026 16:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Enforcing packages.lock.json restores in CI catches transitive drift and unapproved licences early.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-18</guid>
+      <title>OpenAPI diff gates against breaking contract changes</title>
+      <link>https://standin.example.com/posts/dev-seed-18</link>
+      <pubDate>Wed, 25 Nov 2026 15:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Comparing generated OpenAPI 3.1 documents with oasdiff ensures frontend clients stay compatible across releases.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-19</guid>
+      <title>Chiến lược retry theo hàm mũ cho nguồn RSS tạm lỗi</title>
+      <link>https://standin.example.com/posts/dev-seed-19</link>
+      <pubDate>Wed, 25 Nov 2026 14:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Tăng dần khoảng nghỉ tối đa 6 giờ khi gặp lỗi 5xx giúp tránh gây tải lên máy chủ nguồn tin.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-20</guid>
+      <title>Testing Postgres and RabbitMQ flows with Testcontainers</title>
+      <link>https://standin.example.com/posts/dev-seed-20</link>
+      <pubDate>Wed, 25 Nov 2026 13:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Running integration tests against real container instances verifies SQL keyset queries and broker confirms.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-21</guid>
+      <title>Bento grid state persistence with accessible keyboard focus</title>
+      <link>https://standin.example.com/posts/dev-seed-21</link>
+      <pubDate>Wed, 25 Nov 2026 12:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Keeping widget layouts clamped within column bounds makes responsive resizing predictable across viewports.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-22</guid>
+      <title>Phát hiện sớm hồi quy kiểu chữ tiếng Việt trên web</title>
+      <link>https://standin.example.com/posts/dev-seed-22</link>
+      <pubDate>Wed, 25 Nov 2026 11:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Kiểm thử ảnh chụp giao diện ở cả hai ngôn ngữ bảo đảm dấu thanh và khoảng cách dòng luôn cân đối.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-23</guid>
+      <title>Validating signed OAuth state in a stateless BFF</title>
+      <link>https://standin.example.com/posts/dev-seed-23</link>
+      <pubDate>Wed, 25 Nov 2026 10:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Binding PKCE verifiers to short-lived transaction cookies prevents login CSRF without exposing tokens to JS.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-24</guid>
+      <title>Streaming SSE updates without blocking worker threads</title>
+      <link>https://standin.example.com/posts/dev-seed-24</link>
+      <pubDate>Wed, 25 Nov 2026 09:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Using bounded channels and heartbeat timers keeps browser event streams responsive under proxy timeouts.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-25</guid>
+      <title>Giám sát hàng đợi dead-letter và quy trình phát lại an toàn</title>
+      <link>https://standin.example.com/posts/dev-seed-25</link>
+      <pubDate>Wed, 25 Nov 2026 08:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Đặt lại bộ đếm thử lại khi shovel từ dead-letter giúp thông điệp được xử lý lại trọn vẹn mà không trùng.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-26</guid>
+      <title>Enforcing module boundaries with ArchUnitNET</title>
+      <link>https://standin.example.com/posts/dev-seed-26</link>
+      <pubDate>Wed, 25 Nov 2026 07:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Automated architecture rules prevent wire contracts and internal module types from leaking across layers.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-27</guid>
+      <title>Extracting safe plain-text excerpts from syndication HTML</title>
+      <link>https://standin.example.com/posts/dev-seed-27</link>
+      <pubDate>Wed, 25 Nov 2026 06:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Stripping scripts and collapsing whitespace produces clean previews regardless of upstream markup quirks.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-28</guid>
+      <title>Thiết lập systemd user unit để tự khôi phục sau khởi động lại</title>
+      <link>https://standin.example.com/posts/dev-seed-28</link>
+      <pubDate>Wed, 25 Nov 2026 05:00:00 GMT</pubDate>
+      <dc:language>vi</dc:language>
+      <description>Bật linger và dùng lại container sẵn có giúp dịch vụ lên ngay sau bước mở khóa đĩa mà không cần vault.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-29</guid>
+      <title>Measuring k6 p95 latency gates before every tagged release</title>
+      <link>https://standin.example.com/posts/dev-seed-29</link>
+      <pubDate>Wed, 25 Nov 2026 04:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Automating smoke load thresholds against local Aspire runs catches allocation regressions prior to tagging.</description>
+    </item>
+    <item>
+      <guid isPermaLink="false">dev-seed-30</guid>
+      <title>Splitting light and heavy self-hosted CI runner lanes</title>
+      <link>https://standin.example.com/posts/dev-seed-30</link>
+      <pubDate>Wed, 25 Nov 2026 03:00:00 GMT</pubDate>
+      <dc:language>en</dc:language>
+      <description>Labeling lightweight policy and lint jobs separately keeps fast feedback moving while heavy suites run.</description>
+    </item>
+  </channel>
+</rss>

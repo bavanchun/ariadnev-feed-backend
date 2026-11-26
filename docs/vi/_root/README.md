@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: f7bdc95286b93b40a01791e31e6f8f313be7327a8994e3e05601dedc46fbe9b0
+source_sha256: 98859af980b22bb394a9776d8ceb7fe5a653c0ec789f6c5a075806277310ea3b
 ---
 
 # Backend AriadnevFeed
@@ -170,6 +170,13 @@ API vận hành nhà cung cấp OpenID Connect dưới `/v1/` bằng OpenIddict 
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+```
+
+- **Nạp dữ liệu feed cho môi trường phát triển (`--seed-feed`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; cả hai tùy chọn đều bị từ chối ngoài `Development`) giúp máy chủ giả lập phục vụ một nguồn RSS 2.0 mẫu gồm 30 mục tin tại `/feeds/development.xml` và đấu nối vào `AriadnevFeed.Ingestion` (`Ingestion:AllowPrivateAddresses=true`, nguồn `stand-in-development-feed`), nhờ đó `GET /v1/feed/items` trải qua ít nhất hai trang ở mức `limit=20` mặc định kèm con trỏ `_links.next`:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
 ```
 
 - **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, và `GITHUB_OAUTH_CLIENT_SECRET` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:

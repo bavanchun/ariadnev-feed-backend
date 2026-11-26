@@ -12,10 +12,24 @@ public static class GitHubStandInEndpoints
         ArgumentNullException.ThrowIfNull(state);
 
         app.MapGet("/health", static () => Results.Text("Healthy", "text/plain"));
+        app.MapGet("/feeds/development.xml", HandleDevelopmentFeed);
         app.MapGet("/login/oauth/authorize", (HttpContext context) => HandleAuthorize(context, state));
         app.MapPost("/login/oauth/access_token", (HttpContext context, CancellationToken ct) => HandleTokenAsync(context, state, ct));
         app.MapGet("/user", (HttpContext context) => HandleUser(context, state));
         return app;
+    }
+
+    private static IResult HandleDevelopmentFeed(HttpContext context)
+    {
+        var etag = DevelopmentFeedFixture.ETag;
+        context.Response.Headers.ETag = etag;
+
+        if (context.Request.Headers.IfNoneMatch.Any(tag => string.Equals(tag, etag, StringComparison.Ordinal)))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        return Results.Text(DevelopmentFeedFixture.Xml, "application/rss+xml; charset=utf-8");
     }
 
     private static IResult HandleAuthorize(HttpContext context, GitHubStandInState state)
