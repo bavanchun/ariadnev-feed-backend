@@ -1,21 +1,12 @@
 using AriadnevFeed.AppHost;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
-using Microsoft.Extensions.Hosting;
 
-var useGitHubStandIn = args.Contains("--github-stand-in", StringComparer.Ordinal);
-var seedFeed = args.Contains("--seed-feed", StringComparer.Ordinal);
 var builder = DistributedApplication.CreateBuilder(args);
-
-if ((useGitHubStandIn || seedFeed) && !builder.Environment.IsDevelopment())
-{
-    throw new InvalidOperationException("The --github-stand-in and --seed-feed options can only be used in the Development environment.");
-}
-
-if (seedFeed && !useGitHubStandIn)
-{
-    throw new InvalidOperationException("The --seed-feed option requires --github-stand-in.");
-}
+var standInOptions = StandInOptions.Resolve(
+    args,
+    builder.Environment.EnvironmentName,
+    Environment.GetEnvironmentVariable);
 
 SecretParameterAliases.Apply(builder.Configuration, Environment.GetEnvironmentVariable);
 
@@ -84,7 +75,7 @@ var api = builder.AddDotnetProject("api", "../AriadnevFeed.Api/AriadnevFeed.Api.
 
 api.WithEnvironment("Identity__Issuer", ReferenceExpression.Create($"{api.GetEndpoint("http")}/v1/"));
 
-if (useGitHubStandIn)
+if (standInOptions.UseGitHubStandIn)
 {
     var standInClientId = "ariadnev-dev-github-stand-in";
     var standInClientSecret = Guid.NewGuid().ToString("N");
@@ -105,7 +96,7 @@ if (useGitHubStandIn)
         .WithEnvironment("Identity__GitHub__TokenEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/access_token"))
         .WithEnvironment("Identity__GitHub__UserInformationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/user"));
 
-    if (seedFeed)
+    if (standInOptions.SeedFeed)
     {
         ingestion.WaitFor(standIn)
             .WithEnvironment("Ingestion__AllowPrivateAddresses", "true")
