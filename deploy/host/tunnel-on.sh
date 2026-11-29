@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=deploy/hp/lib.sh
+# shellcheck source=deploy/host/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
 SRV="${ARIADNEV_SRV_ROOT:-${HOME}/srv/ariadnev-feed}"
@@ -62,7 +62,7 @@ main() {
   unit_files_out="$(systemctl --user list-unit-files ariadnev-feed.service ariadnev-feed-tunnel.service --no-legend 2>/dev/null || true)"
   if grep -Eq 'ariadnev-feed(-tunnel)?\.service' <<< "$unit_files_out"; then
     if ! grep -q 'ariadnev-feed-tunnel\.service' <<< "$unit_files_out"; then
-      local tunnel_unit="${SRV}/current/deploy/hp/systemd/ariadnev-feed-tunnel.service"
+      local tunnel_unit="${SRV}/current/deploy/host/systemd/ariadnev-feed-tunnel.service"
       if [[ ! -f "$tunnel_unit" ]]; then
         tunnel_unit="${SCRIPT_DIR}/systemd/ariadnev-feed-tunnel.service"
       fi

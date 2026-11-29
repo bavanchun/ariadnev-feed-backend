@@ -4,7 +4,7 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SCRIPT_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
-# shellcheck source=deploy/hp/lib.sh
+# shellcheck source=deploy/host/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
 WORK_DIR=""

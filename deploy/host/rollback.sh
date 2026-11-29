@@ -42,7 +42,7 @@ print_migration_guidance() {
 
   if [[ "$applied" == "yes" ]]; then
     local dump_hint="${dump_path:-<pre-deploy dump>}"
-    printf 'migration applied: old release runs on the new schema only if the release notes say the migration is backward compatible; otherwise run deploy/hp/restore.sh %s --confirm-production-restore.\n' \
+    printf 'migration applied: old release runs on the new schema only if the release notes say the migration is backward compatible; otherwise run deploy/host/restore.sh %s --confirm-production-restore.\n' \
       "$dump_hint"
   else
     printf 'no migration applied: safe.\n'
@@ -117,6 +117,11 @@ main() {
     export ARIADNEV_DEPLOY_LOCK_HELD=1
   fi
 
+  if [[ ! -x "${worktree}/deploy/host/compose-up.sh" || ! -x "${worktree}/deploy/host/wait-healthy.sh" ]]; then
+    printf 'Rollback target %s does not contain the host deployment bundle.\n' "$tag" >&2
+    exit 1
+  fi
+
   if ! docker image inspect "ariadnev-feed-api:${tag}" >/dev/null 2>&1 \
     || ! docker image inspect "ariadnev-feed-ingestion:${tag}" >/dev/null 2>&1; then
     docker build --target api -t "ariadnev-feed-api:${tag}" \
@@ -128,8 +133,8 @@ main() {
   export ARIADNEV_DEPLOY_CONTEXT=release
   switch_current_atomic "$worktree"
 
-  "${SRV}/current/deploy/hp/compose-up.sh" --project production "$tag"
-  "${SRV}/current/deploy/hp/wait-healthy.sh" ariadnev-feed 240
+  "${SRV}/current/deploy/host/compose-up.sh" --project production "$tag"
+  "${SRV}/current/deploy/host/wait-healthy.sh" ariadnev-feed 240
 
   local cur_deployed=""
   if [[ -f "${SRV}/state/deployed-tag" ]]; then

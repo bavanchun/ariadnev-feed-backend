@@ -25,7 +25,7 @@ main() {
     exit 1
   fi
 
-  local unit_dir="${SRV}/current/deploy/hp/systemd"
+  local unit_dir="${SRV}/current/deploy/host/systemd"
   if [[ ! -d "$unit_dir" ]]; then
     printf 'Systemd unit directory not found: %s\n' "$unit_dir" >&2
     exit 1

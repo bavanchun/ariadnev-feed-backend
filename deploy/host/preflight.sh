@@ -238,7 +238,7 @@ check_idle_daemons() {
 }
 
 check_wifi_power_save() {
-  local iface="${ARIADNEV_WIFI_IFACE:-wlo1}"
+  local iface="${ARIADNEV_WIFI_IFACE:-wlp4s0}"
   if [[ -e "/sys/class/net/${iface}" || -n "${ARIADNEV_WIFI_IFACE:-}" || "${ARIADNEV_PREFLIGHT_REQUIRE_WIFI:-0}" == "1" ]]; then
     if ! command -v iw >/dev/null 2>&1; then
       printf 'Preflight failed: "iw" command not found to check Wi-Fi power_save on %s.\n' "$iface" >&2

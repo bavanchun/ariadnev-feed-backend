@@ -83,7 +83,7 @@ docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REV
 
 ## Deploy
 
-Production and rehearsal deployments on the HP host run via Docker Compose with `ak`-managed secrets, verified pre-deploy PostgreSQL backups, atomic release symlink switches, user systemd supervision, and an explicit Cloudflare Tunnel kill switch; see [docs/runbooks/hosting-on-hp.md](docs/runbooks/hosting-on-hp.md) for host layout, safety rules, and lifecycle commands.
+Production and rehearsal deployments on the ASUS host run via Docker Compose with `ak`-managed secrets, verified pre-deploy PostgreSQL backups, atomic release symlink switches, user systemd supervision, and an explicit Cloudflare Tunnel kill switch; see [docs/runbooks/hosting-on-asus.md](docs/runbooks/hosting-on-asus.md) for host layout, safety rules, and lifecycle commands.
 
 ## Verify
 

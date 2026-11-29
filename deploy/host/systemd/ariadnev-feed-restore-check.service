@@ -4,4 +4,4 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/srv/ariadnev-feed/current/deploy/hp/verify-restore.sh --project ariadnev-feed
+ExecStart=%h/srv/ariadnev-feed/current/deploy/host/verify-restore.sh --project ariadnev-feed
