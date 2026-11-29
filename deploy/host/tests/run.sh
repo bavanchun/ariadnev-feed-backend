@@ -7,6 +7,7 @@ HOST_DIR="$(cd "${TESTS_DIR}/.." && pwd -P)"
 # shellcheck source=deploy/host/lib.sh
 source "${HOST_DIR}/lib.sh"
 
+STATIC_GUARD_TMP=""
 STATIC_TMP=""
 STATIC_RELEASE_TMP=""
 STATIC_AUDIT_TMP=""
@@ -36,6 +37,9 @@ cleanup_test_project() {
 cleanup() {
   if [[ "$TEST_PROJECT_STARTED" == "true" ]]; then
     cleanup_test_project
+  fi
+  if [[ -n "$STATIC_GUARD_TMP" && -d "$STATIC_GUARD_TMP" ]]; then
+    rm -rf "$STATIC_GUARD_TMP"
   fi
   if [[ -n "$STATIC_TMP" && -d "$STATIC_TMP" ]]; then
     rm -rf "$STATIC_TMP"
@@ -698,7 +702,11 @@ case "${1:-}" in
     ;;
   exec)
     if [[ "$*" == *"pg_dump"* ]]; then
-      [[ "${STUB_FAIL_BACKUP:-0}" != 1 ]] || exit 1
+      printf 'attempt-backup\n' >> "${state_dir}/deployment-order"
+      if [[ "${STUB_FAIL_BACKUP:-0}" == 1 ]]; then
+        printf 'Injected pre-migration backup failure.\n' >&2
+        exit 1
+      fi
       printf 'PGDMP-STUB\n'
       exit 0
     fi
@@ -954,7 +962,7 @@ SH
     "XDG_CONFIG_HOME=${stub_home}/.config"
     "XDG_DATA_HOME=${stub_home}/.local/share"
     "AK_SHIM_STORE_DIR=${STATIC_RELEASE_TMP}/store"
-    "AK_SHIM_USE_PATH_DOCKER=1"
+    "AK_SHIM_DOCKER=${stub_bin}/docker"
     "STUB_STATE=${stub_state}"
     "PATH=${stub_bin}:${STATIC_RELEASE_TMP}/bin:${PATH}"
   )
@@ -1000,16 +1008,21 @@ SH
   rm -rf "${srv_root}/releases/v0.3.0"
   pass "deploy-release.sh --check validates main ancestry, semver, tag presence, and clean worktree"
 
-  if env "${rel_env[@]}" STUB_FAIL_BACKUP=1 bash "${HOST_DIR}/deploy-release.sh" v0.3.0 >/dev/null 2>&1; then
+  local failed_backup
+  if failed_backup="$(env "${rel_env[@]}" STUB_FAIL_BACKUP=1 bash "${HOST_DIR}/deploy-release.sh" v0.3.0 2>&1)"; then
     fail "Initial deploy continued after a failed pre-migration backup"
+  fi
+  if [[ "$failed_backup" != *"Injected pre-migration backup failure."* ]]; then
+    printf '%s\n' "$failed_backup" >&2
+    fail "Initial deploy stopped before the injected backup failure"
   fi
   [[ ! -e "${stub_state}/migrations-ran" && ! -L "${srv_root}/current" ]] \
     || fail "Failed initial backup allowed migration or activation"
-  [[ "$(cat "${stub_state}/deployment-order")" == bootstrap-postgres ]] \
-    || fail "Initial deploy did not bootstrap PostgreSQL alone"
+  [[ -f "${stub_state}/deployment-order" && "$(cat "${stub_state}/deployment-order")" == $'bootstrap-postgres\nattempt-backup' ]] \
+    || fail "Initial deploy did not bootstrap PostgreSQL alone before attempting the backup"
 
   env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" v0.3.0 >/dev/null
-  [[ "$(cat "${stub_state}/deployment-order")" == $'bootstrap-postgres\nverified-backup\nmigrate' ]] \
+  [[ "$(cat "${stub_state}/deployment-order")" == $'bootstrap-postgres\nattempt-backup\nattempt-backup\nverified-backup\nmigrate' ]] \
     || fail "Initial deploy retry did not verify the backup before migration"
   pass "Initial deploy gates migration on a verified backup and reuses PostgreSQL on retry"
   [[ -L "${srv_root}/current" ]] || fail "Initial deploy did not create current symlink"
@@ -1451,6 +1464,43 @@ SH
 }
 
 run_static_tests() {
+  local -x BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
+  unset BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
+  unset -f ak docker python3
+  # Fixture interpreters must resolve to system tools, even with a synthetic HOME.
+  local -x PATH="/usr/bin:/bin:/usr/local/bin"
+  local -x STATIC_DOCKER_CLI
+  STATIC_DOCKER_CLI="$(type -P docker)" || fail "Docker CLI is required for static Compose validation"
+
+  STATIC_GUARD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ariadnev-static-guard.XXXXXX")"
+  local -x XDG_RUNTIME_DIR="$STATIC_GUARD_TMP"
+  # A client that bypasses the PATH guard must have no daemon to connect to.
+  local -x DOCKER_HOST="unix://${STATIC_GUARD_TMP}/no-daemon.sock"
+  cat > "${STATIC_GUARD_TMP}/docker" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+
+args=("$@")
+if [[ "${1:-}" == compose ]]; then
+  shift
+  while [[ "${1:-}" == -f || "${1:-}" == --profile ]]; do
+    shift 2
+  done
+  if [[ "${1:-}" == config ]]; then
+    exec "${STATIC_DOCKER_CLI:?}" "${args[@]}"
+  fi
+fi
+printf 'Static test refused a Docker command outside a fixture.\n' >&2
+exit 99
+SH
+  cat > "${STATIC_GUARD_TMP}/ak" <<'SH'
+#!/usr/bin/env bash
+printf 'Static test refused to call the vault outside a fixture.\n' >&2
+exit 99
+SH
+  chmod 0700 "${STATIC_GUARD_TMP}/docker" "${STATIC_GUARD_TMP}/ak"
+  PATH="${STATIC_GUARD_TMP}:${PATH}"
+
   run_static_safety_checks
   run_static_compose_checks
   run_static_backup_checks
@@ -1638,8 +1688,11 @@ if sub == "run":
     child_env = os.environ.copy()
     child_env.pop(key_env, None)
     child_env.update(data.get("entries") or {})
-    if os.environ.get("AK_SHIM_USE_PATH_DOCKER") == "1" and cmd[0] == "/usr/bin/docker":
-        cmd = ["docker", *cmd[1:]]
+    fixture_docker = os.environ.get("AK_SHIM_DOCKER")
+    if fixture_docker:
+        if cmd[0] != "/usr/bin/docker":
+            sys.exit("Static vault fixture expects the Docker deployment command")
+        cmd[0] = fixture_docker
     os.execvpe(cmd[0], cmd, child_env)
 
 sys.exit(2)
