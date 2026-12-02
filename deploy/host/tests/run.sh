@@ -126,6 +126,8 @@ expected_grafana_port = {
     "production": 13000,
     "rehearsal": 13100,
 }
+firewall = open(os.path.join(hp_dir, "firewall.nft"), encoding="utf-8").read()
+network_bindings = {}
 
 for proj in ("production", "rehearsal"):
     proj_compose = os.path.join(hp_dir, "projects", f"{proj}.yaml")
@@ -158,6 +160,8 @@ for proj in ("production", "rehearsal"):
         raise AssertionError(f"No services resolved for {proj}")
 
     for svc_name, svc in services.items():
+        if svc_name in {"api", "ingestion", "cloudflared"}:
+            assert svc.get("dns") == ["172.17.0.1"], f"[{proj}] {svc_name} resolver must match the firewall"
         image = svc.get("image") or ""
         if not digest_re.search(image):
             raise AssertionError(f"[{proj}] Service {svc_name} image {image!r} lacks @sha256:<64-hex> digest")
@@ -186,27 +190,41 @@ for proj in ("production", "rehearsal"):
 
     networks = cfg.get("networks") or {}
     for net_name, net_def in networks.items():
-        if net_def.get("enable_ipv6") is True:
+        if net_def.get("enable_ipv6", False) is not False:
             raise AssertionError(f"[{proj}] Network {net_name} must disable IPv6")
+        bridge = (net_def.get("driver_opts") or {}).get("com.docker.network.bridge.name")
+        assert bridge and len(bridge) <= 15, f"[{proj}] Invalid bridge name for {net_name}"
+        assert bridge not in network_bindings, f"[{proj}] Duplicate bridge name {bridge}"
         ipam_cfgs = (net_def.get("ipam") or {}).get("config") or []
-        if not ipam_cfgs:
-            raise AssertionError(f"[{proj}] Network {net_name} missing IPAM subnet")
+        assert len(ipam_cfgs) == 1, f"[{proj}] Network {net_name} must have one IPAM subnet"
         for ipam in ipam_cfgs:
             subnet = ipaddress.ip_network(ipam["subnet"], strict=True)
             if not isinstance(subnet, ipaddress.IPv4Network) or not subnet.subnet_of(allowed_subnet_pool):
                 raise AssertionError(f"[{proj}] Network {net_name} subnet {subnet} outside {allowed_subnet_pool}")
+            network_bindings[bridge] = str(subnet)
 
     cf_ip = (((services.get("cloudflared") or {}).get("networks") or {}).get("edge") or {}).get("ipv4_address")
     if not cf_ip:
         raise AssertionError(f"[{proj}] cloudflared missing fixed edge ipv4_address")
+    edge_bridge = networks["edge"]["driver_opts"]["com.docker.network.bridge.name"]
+    for protocol in ("tcp", "udp"):
+        assert f'iifname "{edge_bridge}" ip saddr {cf_ip} {protocol} dport 7844' in firewall
     api_env = (services.get("api") or {}).get("environment") or {}
     trusted_proxy = api_env.get("Hosting__TrustedProxyNetworks__0")
     if trusted_proxy != f"{cf_ip}/32":
         raise AssertionError(f"[{proj}] TrustedProxyNetworks__0={trusted_proxy!r} != {cf_ip}/32")
 
-print("Static compose validation passed for production and rehearsal.")
+firewall_bridges = re.search(r"set feed_bridges \{(.*?)\n    \}", firewall, re.S)[1]
+assert set(re.findall(r'"([^"]+)"', firewall_bridges)) == set(network_bindings)
+firewall_sources = re.search(r"set feed_sources \{(.*?)\n    \}", firewall, re.S)[1]
+assert dict(re.findall(r'"([^"]+)" \. ([\d.]+/24)', firewall_sources)) == network_bindings
+assert len(network_bindings) == len(set(network_bindings.values())) == 8
+for bridge, subnet in network_bindings.items():
+    assert f'iifname "{bridge}" oifname "{bridge}" ip daddr {subnet} accept' in firewall
+
+print("Static compose and firewall topology validation passed for production and rehearsal.")
 PY
-  pass "compose config, digests, ports, memory/logs, subnets, trusted proxy"
+  pass "compose config, digests, ports, memory/logs, firewall topology, trusted proxy"
 
   local opt_tmp opt_override
   opt_tmp="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-opt-test.XXXXXX")"
@@ -1463,6 +1481,39 @@ SH
   pass "host-audit.sh fails on HandleLidSwitch=suspend sleep drift"
 }
 
+run_static_firewall_checks() {
+  local rules="${HOST_DIR}/firewall.nft"
+  local unit="${HOST_DIR}/systemd/ariadnev-feed-firewall.service"
+  python3 - "$rules" "$unit" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+rules, unit = (Path(path).read_text() for path in sys.argv[1:])
+assert re.findall(r"^(?:destroy )?table .*", rules, re.M) == [
+    "destroy table inet ariadnev_feed", "table inet ariadnev_feed {",
+]
+assert "flush ruleset" not in rules
+for hook in ("input", "forward"):
+    body = re.search(rf"chain {hook} \{{(.*?)\n    \}}", rules, re.S)[1]
+    statements = [line.strip() for line in body.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert statements == [
+        f"type filter hook {hook} priority -10; policy accept;",
+        f"iifname . ip saddr @feed_sources jump feed_{hook}",
+        "iifname @feed_bridges counter drop",
+    ]
+for protocol in ("tcp", "udp"):
+    assert f"ip daddr 172.17.0.1 {protocol} dport 53 counter accept" in rules
+forward = rules.split("chain feed_forward {", 1)[1]
+assert forward.index("ct status dnat counter drop") < forward.index('oifname "wlp4s0"')
+assert forward.index("ip daddr @non_public_ipv4 counter drop") < forward.index('oifname "wlp4s0"')
+assert "Before=docker.service docker.socket shutdown.target" in unit
+assert "ExecStart=/usr/bin/nft -f /etc/ariadnev-feed-firewall.nft" in unit
+assert "ExecStop=" not in unit
+PY
+  pass "firewall hooks only filter traffic from reserved feed bridges"
+}
+
 run_static_tests() {
   local -x BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
   unset BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
@@ -1503,6 +1554,7 @@ SH
 
   run_static_safety_checks
   run_static_compose_checks
+  run_static_firewall_checks
   run_static_backup_checks
   run_static_release_checks
   run_static_audit_and_signin_checks

@@ -3,6 +3,7 @@ x-logging: &default-logging
   options:
     max-size: "10m"
     max-file: "3"
+x-host-dns: &host-dns [172.17.0.1]
 
 services:
   postgres:
@@ -184,6 +185,7 @@ services:
         target: ConnectionStrings__platform
 
   ingestion:
+    dns: *host-dns
     image: ariadnev-feed-ingestion:unset@sha256:0000000000000000000000000000000000000000000000000000000000000000
     restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
@@ -233,6 +235,7 @@ services:
       start_period: 15s
 
   api:
+    dns: *host-dns
     image: ariadnev-feed-api:unset@sha256:0000000000000000000000000000000000000000000000000000000000000000
     restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
@@ -310,6 +313,7 @@ services:
       start_period: 15s
 
   cloudflared:
+    dns: *host-dns
     image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     profiles:
       - public
