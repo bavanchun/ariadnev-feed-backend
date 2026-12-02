@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 98859af980b22bb394a9776d8ceb7fe5a653c0ec789f6c5a075806277310ea3b
+source_sha256: 1f2370e96a286308e9991f2f789aafadbfef94f59188b5dd7430c2203655fd43
 ---
 
 # Backend AriadnevFeed
@@ -88,7 +88,7 @@ docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REV
 
 ## Triển khai
 
-Triển khai môi trường production và diễn tập trên máy chủ HP chạy qua Docker Compose với bí mật quản lý bằng `ak`, bản sao lưu PostgreSQL được kiểm chứng trước khi triển khai, chuyển đổi symlink bản phát hành nguyên tử, giám sát bằng systemd user unit và công tắc ngắt Cloudflare Tunnel tường minh; xem [tài liệu vận hành trên máy chủ HP](../runbooks/hosting-on-hp.md) để biết cấu trúc trên máy, quy tắc an toàn và các lệnh vòng đời.
+Triển khai môi trường production và diễn tập trên máy chủ ASUS chạy qua Docker Compose với bí mật quản lý bằng `ak`, bản sao lưu PostgreSQL được kiểm chứng trước khi triển khai, chuyển đổi symlink bản phát hành nguyên tử, giám sát bằng systemd user unit và công tắc ngắt Cloudflare Tunnel tường minh; xem [tài liệu vận hành trên máy chủ ASUS](../runbooks/hosting-on-asus.md) để biết cấu trúc trên máy, quy tắc an toàn và các lệnh vòng đời.
 
 ## Kiểm tra
 

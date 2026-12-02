@@ -3,10 +3,11 @@ set -euo pipefail
 umask 077
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-HP_DIR="$(cd "${TESTS_DIR}/.." && pwd -P)"
-# shellcheck source=deploy/hp/lib.sh
-source "${HP_DIR}/lib.sh"
+HOST_DIR="$(cd "${TESTS_DIR}/.." && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${HOST_DIR}/lib.sh"
 
+STATIC_GUARD_TMP=""
 STATIC_TMP=""
 STATIC_RELEASE_TMP=""
 STATIC_AUDIT_TMP=""
@@ -36,6 +37,9 @@ cleanup_test_project() {
 cleanup() {
   if [[ "$TEST_PROJECT_STARTED" == "true" ]]; then
     cleanup_test_project
+  fi
+  if [[ -n "$STATIC_GUARD_TMP" && -d "$STATIC_GUARD_TMP" ]]; then
+    rm -rf "$STATIC_GUARD_TMP"
   fi
   if [[ -n "$STATIC_TMP" && -d "$STATIC_TMP" ]]; then
     rm -rf "$STATIC_TMP"
@@ -76,17 +80,17 @@ pass() {
 }
 
 run_static_compose_checks() {
-  local base_compose="${HP_DIR}/compose.yaml"
-  local prod_compose="${HP_DIR}/projects/production.yaml"
-  local reh_compose="${HP_DIR}/projects/rehearsal.yaml"
-  local refs_file="${HP_DIR}/secret-refs.txt"
+  local base_compose="${HOST_DIR}/compose.yaml"
+  local prod_compose="${HOST_DIR}/projects/production.yaml"
+  local reh_compose="${HOST_DIR}/projects/rehearsal.yaml"
+  local refs_file="${HOST_DIR}/secret-refs.txt"
 
   [[ -f "$base_compose" ]] || fail "Missing ${base_compose}"
   [[ -f "$prod_compose" ]] || fail "Missing ${prod_compose}"
   [[ -f "$reh_compose" ]] || fail "Missing ${reh_compose}"
   [[ -f "$refs_file" ]] || fail "Missing ${refs_file}"
 
-  python3 - "$HP_DIR" "$refs_file" <<'PY'
+  python3 - "$HOST_DIR" "$refs_file" <<'PY'
 import ipaddress
 import json
 import os
@@ -208,8 +212,8 @@ PY
   opt_tmp="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-opt-test.XXXXXX")"
   opt_override="${opt_tmp}/optional-secrets.yaml"
   mapfile -t optional_vars < <(awk '!/^[[:space:]]*(#|$)/ && $4 == "optional" { print $1 }' "$refs_file")
-  bash "${HP_DIR}/compose-up.sh" --internal-emit-optional-override "$opt_override" "${optional_vars[@]}"
-  python3 - "$HP_DIR" "$refs_file" "$opt_override" <<'PY'
+  bash "${HOST_DIR}/compose-up.sh" --internal-emit-optional-override "$opt_override" "${optional_vars[@]}"
+  python3 - "$HOST_DIR" "$refs_file" "$opt_override" <<'PY'
 import json
 import os
 import subprocess
@@ -271,7 +275,7 @@ run_static_safety_checks() {
   fi
   (ARIADNEV_DEPLOY_CONTEXT="release" require_release_context) || fail "require_release_context failed for release"
 
-  if (unset ARIADNEV_DEPLOY_CONTEXT; bash "${HP_DIR}/compose-up.sh" --project production v0.3.0 >/dev/null 2>&1); then
+  if (unset ARIADNEV_DEPLOY_CONTEXT; bash "${HOST_DIR}/compose-up.sh" --project production v0.3.0 >/dev/null 2>&1); then
     fail "compose-up.sh allowed production without release context"
   fi
   pass "lib.sh safety refusals and release context guard"
@@ -291,7 +295,7 @@ run_static_safety_checks() {
     if grep -En "$pattern" "$script_file" >/dev/null 2>&1; then
       fail "Banned teardown or prune token found in ${script_file}"
     fi
-  done < <(find "$HP_DIR" -type f -name '*.sh' | sort)
+  done < <(find "$HOST_DIR" -type f -name '*.sh' | sort)
   pass "no teardown or prune commands outside rehearsal-teardown.sh"
 }
 
@@ -370,11 +374,11 @@ PY
 run_static_backup_checks() {
   local script_name
   for script_name in backup.sh verify-restore.sh restore.sh; do
-    [[ -x "${HP_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HP_DIR}/${script_name}"
+    [[ -x "${HOST_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HOST_DIR}/${script_name}"
   done
   pass "backup.sh, verify-restore.sh, and restore.sh exist and are executable"
 
-  python3 - "${HP_DIR}/compose.yaml" "${HP_DIR}/verify-restore.sh" <<'PY' || fail "verify-restore.sh PGVECTOR_IMAGE does not match compose.yaml postgres image"
+  python3 - "${HOST_DIR}/compose.yaml" "${HOST_DIR}/verify-restore.sh" <<'PY' || fail "verify-restore.sh PGVECTOR_IMAGE does not match compose.yaml postgres image"
 import re
 import sys
 
@@ -387,7 +391,7 @@ assert m_compose.group(1) == m_verify.group(1), f"Mismatch: compose={m_compose.g
 PY
   pass "verify-restore.sh PGVECTOR_IMAGE matches compose.yaml postgres pin"
 
-  local unit_dir="${HP_DIR}/systemd"
+  local unit_dir="${HOST_DIR}/systemd"
   local unit_file
   local -a unit_files=()
   for unit_file in \
@@ -408,12 +412,12 @@ PY
 
   if command -v systemd-analyze >/dev/null 2>&1; then
     local stub_home="${STATIC_TMP}/systemd-home"
-    mkdir -p "${stub_home}/srv/ariadnev-feed/current/deploy/hp" "${stub_home}/runtime" "${stub_home}/.config" "${stub_home}/.local/share"
+    mkdir -p "${stub_home}/srv/ariadnev-feed/current/deploy/host" "${stub_home}/runtime" "${stub_home}/.config" "${stub_home}/.local/share"
     chmod 0700 "${stub_home}/runtime"
     local stub_exec
     for stub_exec in backup.sh verify-restore.sh wait-docker.sh wait-healthy.sh host-audit.sh; do
-      printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/hp/${stub_exec}"
-      chmod 0755 "${stub_home}/srv/ariadnev-feed/current/deploy/hp/${stub_exec}"
+      printf '#!/bin/sh\nexit 0\n' > "${stub_home}/srv/ariadnev-feed/current/deploy/host/${stub_exec}"
+      chmod 0755 "${stub_home}/srv/ariadnev-feed/current/deploy/host/${stub_exec}"
     done
 
     HOME="$stub_home" \
@@ -426,14 +430,14 @@ PY
     pass "systemd-analyze unavailable; checked all 8 systemd unit files"
   fi
 
-  if bash "${HP_DIR}/backup.sh" >/dev/null 2>&1; then
+  if bash "${HOST_DIR}/backup.sh" >/dev/null 2>&1; then
     fail "backup.sh succeeded without --project"
   fi
 
   local dummy_dump="${STATIC_TMP}/platform-20261124T000000Z-nightly.dump"
   : > "$dummy_dump"
   local restore_refusal_out="" restore_rc=0
-  restore_refusal_out="$(bash "${HP_DIR}/restore.sh" "$dummy_dump" --project "$TEST_PROJECT_NAME" 2>&1)" || restore_rc=$?
+  restore_refusal_out="$(bash "${HOST_DIR}/restore.sh" "$dummy_dump" --project "$TEST_PROJECT_NAME" 2>&1)" || restore_rc=$?
   [[ "$restore_rc" -ne 0 ]] || fail "restore.sh succeeded without --confirm-production-restore"
   grep -q "$TEST_PROJECT_NAME" <<< "$restore_refusal_out" || fail "restore.sh refusal did not print target project name"
   pass "backup.sh and restore.sh CLI safety refusals verified"
@@ -463,6 +467,7 @@ fi
 if [[ "${1:-}" == "exec" ]]; then
   for arg in "$@"; do
     if [[ "$arg" == "pg_dump" ]]; then
+      [[ "${STUB_FAIL_BACKUP:-0}" != 1 ]] || exit 1
       printf 'PGDMP-STUB\n'
       exit 0
     fi
@@ -479,7 +484,7 @@ SH
   create_retention_fixtures "$ret_dir" "static" "$keep_manifest" "$delete_manifest"
 
   local dry_out
-  dry_out="$(PATH="${stub_bin}:${PATH}" bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason nightly --dry-run --backup-dir "$ret_dir")"
+  dry_out="$(PATH="${stub_bin}:${PATH}" bash "${HOST_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason nightly --dry-run --backup-dir "$ret_dir")"
 
   local fname
   while IFS= read -r fname; do
@@ -510,20 +515,20 @@ run_static_release_checks() {
     tunnel-off.sh \
     deploy-release.sh \
     rollback.sh; do
-    [[ -x "${HP_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HP_DIR}/${script_name}"
+    [[ -x "${HOST_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HOST_DIR}/${script_name}"
   done
   pass "release, tunnel, preflight, wait-docker, and unit-installer scripts exist and are executable"
 
-  grep -Fq 'ExecStart=/usr/bin/docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion' "${HP_DIR}/systemd/ariadnev-feed.service" \
+  grep -Fq 'ExecStart=/usr/bin/docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion' "${HOST_DIR}/systemd/ariadnev-feed.service" \
     || fail "ariadnev-feed.service does not restrict ExecStart to the 6 private services"
-  if grep -Eq '^ExecStart=.*cloudflared' "${HP_DIR}/systemd/ariadnev-feed.service"; then
+  if grep -Eq '^ExecStart=.*cloudflared' "${HOST_DIR}/systemd/ariadnev-feed.service"; then
     fail "ariadnev-feed.service must not start cloudflared"
   fi
-  grep -Fq 'ExecStartPost=%h/srv/ariadnev-feed/current/deploy/hp/wait-healthy.sh --private-only ariadnev-feed 240' "${HP_DIR}/systemd/ariadnev-feed.service" \
+  grep -Fq 'ExecStartPost=%h/srv/ariadnev-feed/current/deploy/host/wait-healthy.sh --private-only ariadnev-feed 240' "${HOST_DIR}/systemd/ariadnev-feed.service" \
     || fail "ariadnev-feed.service does not pass --private-only to wait-healthy.sh"
-  grep -Fq 'ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled' "${HP_DIR}/systemd/ariadnev-feed-tunnel.service" \
+  grep -Fq 'ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled' "${HOST_DIR}/systemd/ariadnev-feed-tunnel.service" \
     || fail "ariadnev-feed-tunnel.service missing public-enabled ConditionPathExists"
-  grep -Fq 'ExecStart=/usr/bin/docker compose -p ariadnev-feed start cloudflared' "${HP_DIR}/systemd/ariadnev-feed-tunnel.service" \
+  grep -Fq 'ExecStart=/usr/bin/docker compose -p ariadnev-feed start cloudflared' "${HOST_DIR}/systemd/ariadnev-feed-tunnel.service" \
     || fail "ariadnev-feed-tunnel.service missing cloudflared ExecStart"
   pass "systemd production and tunnel service units match private/public isolation contract"
 
@@ -543,7 +548,7 @@ run_static_release_checks() {
   chmod 0700 "$srv_root" "$stub_home" "${stub_home}/runtime" "$stub_state"
 
   local secret_sentinel="stub-test-ref-value-placeholder"
-  local refs_file="${HP_DIR}/secret-refs.txt"
+  local refs_file="${HOST_DIR}/secret-refs.txt"
   local suffix
   while IFS= read -r suffix; do
     [[ -n "$suffix" ]] || continue
@@ -697,16 +702,22 @@ case "${1:-}" in
     ;;
   exec)
     if [[ "$*" == *"pg_dump"* ]]; then
+      printf 'attempt-backup\n' >> "${state_dir}/deployment-order"
+      if [[ "${STUB_FAIL_BACKUP:-0}" == 1 ]]; then
+        printf 'Injected pre-migration backup failure.\n' >&2
+        exit 1
+      fi
       printf 'PGDMP-STUB\n'
       exit 0
     fi
     if [[ "$*" == *"pg_restore"* ]]; then
       cat >/dev/null
+      printf 'verified-backup\n' >> "${state_dir}/deployment-order"
       exit 0
     fi
     if [[ "$*" == *"psql"* ]]; then
       if [[ "$*" == *"pg_class"* ]]; then
-        printf 'feed\n'
+        if [[ -f "${state_dir}/migrations-ran" ]]; then printf 'feed\n'; fi
       elif [[ "$*" == *"SELECT count"* ]]; then
         printf '1\n'
       fi
@@ -716,6 +727,7 @@ case "${1:-}" in
     ;;
   compose)
     has_ps=false
+    has_migrate=false
     has_postgres=false
     has_cloudflared=false
     has_up=false
@@ -726,6 +738,7 @@ case "${1:-}" in
     for arg in "$@"; do
       case "$arg" in
         ps) has_ps=true ;;
+        migrate) has_migrate=true ;;
         postgres) has_postgres=true ;;
         cloudflared) has_cloudflared=true ;;
         up) has_up=true ;;
@@ -745,7 +758,14 @@ case "${1:-}" in
       fi
       exit 0
     fi
+    if [[ "$has_migrate" == "true" ]]; then
+      printf 'migrate\n' >> "${state_dir}/deployment-order"
+      : > "${state_dir}/migrations-ran"
+    fi
     if [[ "$has_up" == "true" ]]; then
+      if [[ "$has_postgres" == "true" ]]; then
+        printf 'bootstrap-postgres\n' >> "${state_dir}/deployment-order"
+      fi
       if [[ "${STUB_FAIL_COMPOSE_UP:-0}" == "1" ]]; then
         exit 1
       fi
@@ -907,16 +927,20 @@ SH
   git init -b main "$work_seed" >/dev/null
   git -C "$work_seed" config user.name "Fixture Runner"
   git -C "$work_seed" config user.email "fixture@example.invalid"
-  mkdir -p "${work_seed}/deploy/hp"
-  cp -a "${HP_DIR}/." "${work_seed}/deploy/hp/"
-  cp "${HP_DIR}/../../.gitignore" "${work_seed}/.gitignore"
-  rm -f "${work_seed}/deploy/hp/compose.release.yaml" "${work_seed}/deploy/hp/compose.optional-secrets.yaml"
+  mkdir -p "${work_seed}/deploy/host"
+  cp -a "${HOST_DIR}/." "${work_seed}/deploy/host/"
+  cp "${HOST_DIR}/../../.gitignore" "${work_seed}/.gitignore"
+  rm -f "${work_seed}/deploy/host/compose.release.yaml" "${work_seed}/deploy/host/compose.optional-secrets.yaml"
   printf 'FROM scratch\n' > "${work_seed}/Dockerfile"
+  mv "${work_seed}/deploy/host" "${work_seed}/deploy/hp"
   git -C "$work_seed" add .
-  git -C "$work_seed" commit -m "chore: initial release fixture" >/dev/null
+  git -C "$work_seed" commit -m "chore: legacy layout fixture" >/dev/null
+  git -C "$work_seed" tag -a v0.2.9 -m "Legacy layout fixture"
+  git -C "$work_seed" mv deploy/hp deploy/host
+  git -C "$work_seed" commit -m "chore: initial host layout fixture" >/dev/null
   git -C "$work_seed" tag -a v0.3.0 -m "Release v0.3.0"
   git -C "$work_seed" remote add origin "$origin_repo"
-  git -C "$work_seed" push -u origin main v0.3.0 >/dev/null 2>&1
+  git -C "$work_seed" push -u origin main v0.2.9 v0.3.0 >/dev/null 2>&1
 
   git -C "$work_seed" checkout -b develop >/dev/null 2>&1
   printf 'develop-only\n' > "${work_seed}/dev-only.txt"
@@ -938,47 +962,78 @@ SH
     "XDG_CONFIG_HOME=${stub_home}/.config"
     "XDG_DATA_HOME=${stub_home}/.local/share"
     "AK_SHIM_STORE_DIR=${STATIC_RELEASE_TMP}/store"
-    "AK_SHIM_USE_PATH_DOCKER=1"
+    "AK_SHIM_DOCKER=${stub_bin}/docker"
     "STUB_STATE=${stub_state}"
     "PATH=${stub_bin}:${STATIC_RELEASE_TMP}/bin:${PATH}"
   )
 
-  env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3.0 >/dev/null \
+  local legacy_error
+  if legacy_error="$(env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" --check v0.2.9 2>&1)"; then
+    fail "deploy-release.sh accepted a tag with the legacy deployment layout"
+  fi
+  [[ "$legacy_error" == *"does not contain the host deployment bundle"* ]] \
+    || fail "deploy-release.sh rejected the legacy layout for the wrong reason"
+  git -C "${srv_root}/source" worktree add --detach "${srv_root}/releases/v0.2.9" v0.2.9 >/dev/null 2>&1
+  if legacy_error="$(env "${rel_env[@]}" bash "${HOST_DIR}/rollback.sh" v0.2.9 2>&1)"; then
+    fail "rollback.sh accepted a tag with the legacy deployment layout"
+  fi
+  [[ "$legacy_error" == *"does not contain the host deployment bundle"* && ! -L "${srv_root}/current" ]] \
+    || fail "rollback.sh did not reject the legacy layout before activation"
+  git -C "${srv_root}/source" worktree remove "${srv_root}/releases/v0.2.9"
+  pass "Legacy layout tags are rejected before deploy or rollback activation"
+
+  env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" --check v0.3.0 >/dev/null \
     || fail "deploy-release.sh --check v0.3.0 failed on main tag"
 
-  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3.1 >/dev/null 2>&1; then
+  if env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" --check v0.3.1 >/dev/null 2>&1; then
     fail "deploy-release.sh --check v0.3.1 accepted tag reachable only from develop"
   fi
-  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3 >/dev/null 2>&1; then
+  if env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" --check v0.3 >/dev/null 2>&1; then
     fail "deploy-release.sh --check accepted non-semver tag v0.3"
   fi
-  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check latest >/dev/null 2>&1; then
+  if env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" --check latest >/dev/null 2>&1; then
     fail "deploy-release.sh --check accepted non-semver tag latest"
   fi
-  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v9.9.9 >/dev/null 2>&1; then
+  if env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" --check v9.9.9 >/dev/null 2>&1; then
     fail "deploy-release.sh --check accepted missing tag v9.9.9"
   fi
 
   mkdir -p "${srv_root}/releases"
   git -C "${srv_root}/source" worktree add --detach "${srv_root}/releases/v0.3.0" v0.3.0 >/dev/null 2>&1
   printf 'dirty\n' > "${srv_root}/releases/v0.3.0/dirty.txt"
-  if env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" --check v0.3.0 >/dev/null 2>&1; then
+  if env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" --check v0.3.0 >/dev/null 2>&1; then
     fail "deploy-release.sh --check accepted dirty pre-existing releases/v0.3.0 worktree"
   fi
   git -C "${srv_root}/source" worktree remove --force "${srv_root}/releases/v0.3.0" >/dev/null 2>&1
   rm -rf "${srv_root}/releases/v0.3.0"
   pass "deploy-release.sh --check validates main ancestry, semver, tag presence, and clean worktree"
 
-  env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" v0.3.0 >/dev/null
+  local failed_backup
+  if failed_backup="$(env "${rel_env[@]}" STUB_FAIL_BACKUP=1 bash "${HOST_DIR}/deploy-release.sh" v0.3.0 2>&1)"; then
+    fail "Initial deploy continued after a failed pre-migration backup"
+  fi
+  if [[ "$failed_backup" != *"Injected pre-migration backup failure."* ]]; then
+    printf '%s\n' "$failed_backup" >&2
+    fail "Initial deploy stopped before the injected backup failure"
+  fi
+  [[ ! -e "${stub_state}/migrations-ran" && ! -L "${srv_root}/current" ]] \
+    || fail "Failed initial backup allowed migration or activation"
+  [[ -f "${stub_state}/deployment-order" && "$(cat "${stub_state}/deployment-order")" == $'bootstrap-postgres\nattempt-backup' ]] \
+    || fail "Initial deploy did not bootstrap PostgreSQL alone before attempting the backup"
+
+  env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" v0.3.0 >/dev/null
+  [[ "$(cat "${stub_state}/deployment-order")" == $'bootstrap-postgres\nattempt-backup\nattempt-backup\nverified-backup\nmigrate' ]] \
+    || fail "Initial deploy retry did not verify the backup before migration"
+  pass "Initial deploy gates migration on a verified backup and reuses PostgreSQL on retry"
   [[ -L "${srv_root}/current" ]] || fail "Initial deploy did not create current symlink"
   [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.0" ]] || fail "current symlink does not target releases/v0.3.0"
-  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/postgres/init-app-role.sh")" == "755" ]] \
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/host/postgres/init-app-role.sh")" == "755" ]] \
     || fail "init-app-role.sh inside releases/v0.3.0 must be mode 755 for postgres container UID"
-  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/rabbitmq/entrypoint.sh")" == "755" ]] \
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/host/rabbitmq/entrypoint.sh")" == "755" ]] \
     || fail "rabbitmq entrypoint.sh inside releases/v0.3.0 must be mode 755"
-  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/otel-lgtm/loki-config.yaml")" == "644" ]] \
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/host/otel-lgtm/loki-config.yaml")" == "644" ]] \
     || fail "loki-config.yaml inside releases/v0.3.0 must be mode 644"
-  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/hp/otel-lgtm/tempo-config.yaml")" == "644" ]] \
+  [[ "$(stat -c '%a' "${srv_root}/releases/v0.3.0/deploy/host/otel-lgtm/tempo-config.yaml")" == "644" ]] \
     || fail "tempo-config.yaml inside releases/v0.3.0 must be mode 644"
   [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.0" ]] || fail "state/deployed-tag is not v0.3.0 after initial deploy"
   [[ "$(<"${srv_root}/state/migration-applied")" == yes* ]] || fail "state/migration-applied did not start with yes on initial deploy"
@@ -999,7 +1054,7 @@ SH
   git -C "$work_seed" push origin main v0.3.1 >/dev/null 2>&1
 
   : > "${stub_state}/pg-data-exists"
-  env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" v0.3.1 >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" v0.3.1 >/dev/null
   [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.1" ]] || fail "current symlink did not switch to releases/v0.3.1"
   [[ "$(<"${srv_root}/state/previous-tag")" == "v0.3.0" ]] || fail "state/previous-tag is not v0.3.0"
   [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.1" ]] || fail "state/deployed-tag is not v0.3.1"
@@ -1010,7 +1065,7 @@ SH
   pass "deploy-release.sh v0.3.1 backed up existing pg-data and skipped unchanged migrations"
 
   local rb_safe_out
-  rb_safe_out="$(env "${rel_env[@]}" bash "${HP_DIR}/rollback.sh" 2>&1)"
+  rb_safe_out="$(env "${rel_env[@]}" bash "${HOST_DIR}/rollback.sh" 2>&1)"
   grep -Fq 'no migration applied: safe.' <<< "$rb_safe_out" || fail "rollback.sh did not print safe no-migration message"
   [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.0" ]] || fail "rollback.sh did not set deployed-tag to v0.3.0"
   [[ "$(<"${srv_root}/state/previous-tag")" == "v0.3.1" ]] || fail "rollback.sh did not set previous-tag to v0.3.1"
@@ -1019,21 +1074,21 @@ SH
   printf 'yes /tmp/pre-deploy.dump\n' > "${srv_root}/state/migration-applied"
   rm -f "${stub_state}/images/"*v0.3.1*
   local rb_warn_out
-  rb_warn_out="$(env "${rel_env[@]}" bash "${HP_DIR}/rollback.sh" v0.3.1 2>&1)"
-  grep -Fq 'migration applied: old release runs on the new schema only if the release notes say the migration is backward compatible; otherwise run deploy/hp/restore.sh' <<< "$rb_warn_out" \
+  rb_warn_out="$(env "${rel_env[@]}" bash "${HOST_DIR}/rollback.sh" v0.3.1 2>&1)"
+  grep -Fq 'migration applied: old release runs on the new schema only if the release notes say the migration is backward compatible; otherwise run deploy/host/restore.sh' <<< "$rb_warn_out" \
     || fail "rollback.sh did not print migration warning message"
   [[ "$(<"${srv_root}/state/deployed-tag")" == "v0.3.1" ]] || fail "rollback.sh v0.3.1 did not update deployed-tag"
   [[ -f "${stub_state}/images/ariadnev-feed-api_v0.3.1" ]] || fail "rollback.sh v0.3.1 did not rebuild missing release image"
   pass "rollback.sh safe path, migration warning path, and missing-image rebuild verified"
 
-  if env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null 2>&1; then
+  if env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-on.sh" >/dev/null 2>&1; then
     fail "tunnel-on.sh succeeded without ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN"
   fi
   [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "tunnel-on.sh created public-enabled when token was missing"
 
   printf '%s' "$secret_sentinel" > "${STATIC_RELEASE_TMP}/store/ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN"
   chmod 0600 "${STATIC_RELEASE_TMP}/store/ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN"
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-on.sh" >/dev/null
   [[ -f "${srv_root}/state/public-enabled" ]] || fail "tunnel-on.sh did not create state/public-enabled"
   [[ "$(stat -c '%a' "${srv_root}/state/public-enabled")" == "600" ]] || fail "state/public-enabled is not mode 0600"
   [[ -f "${stub_state}/tunnel-unit-linked" ]] || fail "tunnel-on.sh did not re-link ariadnev-feed-tunnel.service"
@@ -1043,7 +1098,7 @@ SH
   if [[ -f "${stub_state}/docker.log" ]]; then
     log_lines_before="$(wc -l < "${stub_state}/docker.log")"
   fi
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-off.sh" >/dev/null
   [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "tunnel-off.sh did not remove state/public-enabled"
   [[ ! -e "${stub_state}/tunnel-unit-started" ]] || fail "tunnel-off.sh did not stop ariadnev-feed-tunnel.service"
   [[ ! -e "${stub_state}/tunnel-unit-linked" ]] || fail "tunnel-off.sh stub expected disable to unlink ariadnev-feed-tunnel.service"
@@ -1060,13 +1115,13 @@ SH
   fi
   [[ -f "${stub_state}/timers-enabled-now" ]] || fail "install-units.sh did not run enable --now on timer units"
 
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-on.sh" >/dev/null
   [[ -f "${stub_state}/tunnel-unit-linked" ]] || fail "tunnel-on.sh after tunnel-off.sh did not re-link ariadnev-feed-tunnel.service"
   [[ -f "${stub_state}/tunnel-unit-started" ]] || fail "tunnel-on.sh after tunnel-off.sh did not start ariadnev-feed-tunnel.service"
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-off.sh" >/dev/null
   [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "second tunnel-off.sh did not remove state/public-enabled"
 
-  if STUB_FAIL_COMPOSE_UP=1 env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null 2>&1; then
+  if STUB_FAIL_COMPOSE_UP=1 env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-on.sh" >/dev/null 2>&1; then
     fail "tunnel-on.sh succeeded when compose-up.sh failed"
   fi
   [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "tunnel-on.sh left stale state/public-enabled after compose-up failure"
@@ -1080,7 +1135,7 @@ SH
     git -C "$work_seed" commit -m "chore: bump version to ${next_tag#v}" >/dev/null
     git -C "$work_seed" tag -a "$next_tag" -m "Release ${next_tag}"
     git -C "$work_seed" push origin main "$next_tag" >/dev/null 2>&1
-    env "${rel_env[@]}" bash "${HP_DIR}/deploy-release.sh" "$next_tag" >/dev/null
+    env "${rel_env[@]}" bash "${HOST_DIR}/deploy-release.sh" "$next_tag" >/dev/null
   done
 
   [[ ! -e "${srv_root}/releases/v0.3.0" && ! -e "${srv_root}/releases/v0.3.1" ]] \
@@ -1099,7 +1154,7 @@ SH
   git -C "$work_seed" push origin main v0.3.5 >/dev/null 2>&1
 
   if env "${rel_env[@]}" STUB_UNHEALTHY_TAG=v0.3.5 ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 \
-    bash "${HP_DIR}/deploy-release.sh" v0.3.5 >/dev/null 2>&1; then
+    bash "${HOST_DIR}/deploy-release.sh" v0.3.5 >/dev/null 2>&1; then
     fail "deploy-release.sh v0.3.5 succeeded despite unhealthy stack after switch"
   fi
   [[ "$(readlink "${srv_root}/current")" == *"releases/v0.3.4" ]] \
@@ -1139,69 +1194,69 @@ esac
 SH
   chmod 0755 "${wh_bin}/docker"
 
-  PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null \
+  PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HOST_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null \
     || fail "wait-healthy.sh failed on stopped cloudflared while state/public-enabled is absent"
   if STUB_API_UNHEALTHY=1 PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" \
-    bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null 2>&1; then
+    bash "${HOST_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null 2>&1; then
     fail "wait-healthy.sh --private-only succeeded despite unhealthy api container"
   fi
   if PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" \
-    bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed-rehearsal 2 >/dev/null 2>&1; then
+    bash "${HOST_DIR}/wait-healthy.sh" ariadnev-feed-rehearsal 2 >/dev/null 2>&1; then
     fail "wait-healthy.sh skipped exited cloudflared for non-production project without --private-only"
   fi
   : > "${wh_srv}/state/public-enabled"
-  if PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null 2>&1; then
+  if PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HOST_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null 2>&1; then
     fail "wait-healthy.sh succeeded on exited cloudflared while state/public-enabled is present"
   fi
-  PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
+  PATH="${wh_bin}:${PATH}" ARIADNEV_SRV_ROOT="$wh_srv" bash "${HOST_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
     || fail "wait-healthy.sh --private-only failed when cloudflared was exited"
   pass "wait-healthy.sh handles stopped cloudflared, unhealthy api, rehearsal scope, and --private-only cleanly"
 
   # 4-matrix proof: deploy and reboot-style unit start with tunnel OFF and with tunnel ON
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-off.sh" >/dev/null
   [[ ! -e "${srv_root}/state/public-enabled" ]] || fail "matrix setup failed to clear public-enabled"
   [[ -f "${stub_state}/cloudflared-exists" && ! -f "${stub_state}/cloudflared-running" ]] \
     || fail "matrix setup expected existing stopped cloudflared container"
 
   # Case 1: Deploy with tunnel OFF (exited cloudflared present)
-  env "${rel_env[@]}" ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 bash "${HP_DIR}/deploy-release.sh" v0.3.4 >/dev/null \
+  env "${rel_env[@]}" ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 bash "${HOST_DIR}/deploy-release.sh" v0.3.4 >/dev/null \
     || fail "Matrix case 1 (deploy with tunnel OFF and stopped cloudflared) failed"
   [[ ! -e "${srv_root}/state/public-enabled" && ! -f "${stub_state}/cloudflared-running" ]] \
     || fail "Matrix case 1 unexpectedly enabled public tunnel"
 
   # Case 2: Deploy with tunnel ON
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-on.sh" >/dev/null
   [[ -f "${srv_root}/state/public-enabled" && -f "${stub_state}/cloudflared-running" ]] \
     || fail "Matrix case 2 tunnel-on setup failed"
-  env "${rel_env[@]}" ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 bash "${HP_DIR}/deploy-release.sh" v0.3.4 >/dev/null \
+  env "${rel_env[@]}" ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC=2 bash "${HOST_DIR}/deploy-release.sh" v0.3.4 >/dev/null \
     || fail "Matrix case 2 (deploy with tunnel ON) failed"
   [[ -f "${srv_root}/state/public-enabled" && -f "${stub_state}/cloudflared-running" ]] \
     || fail "Matrix case 2 lost active tunnel after deploy"
 
   # Case 3: Reboot-style unit start with tunnel OFF
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-off.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-off.sh" >/dev/null
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" docker compose -p ariadnev-feed stop >/dev/null
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" \
     docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion >/dev/null
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" ARIADNEV_SRV_ROOT="$srv_root" \
-    bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
+    bash "${HOST_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
     || fail "Matrix case 3 (reboot-style unit start with tunnel OFF) failed"
   [[ ! -e "${srv_root}/state/public-enabled" && ! -f "${stub_state}/cloudflared-running" ]] \
     || fail "Matrix case 3 unexpectedly started cloudflared with public-enabled absent"
 
   # Case 4: Reboot-style unit start with tunnel ON (private unit finishes while cloudflared still exited, then tunnel unit starts it)
-  env "${rel_env[@]}" bash "${HP_DIR}/tunnel-on.sh" >/dev/null
+  env "${rel_env[@]}" bash "${HOST_DIR}/tunnel-on.sh" >/dev/null
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" docker compose -p ariadnev-feed stop >/dev/null
   [[ ! -f "${stub_state}/stack-started" && ! -f "${stub_state}/cloudflared-running" && -f "${stub_state}/cloudflared-exists" ]] \
     || fail "Matrix case 4 pre-reboot stop did not stop all containers"
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" \
     docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion >/dev/null
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" ARIADNEV_SRV_ROOT="$srv_root" \
-    bash "${HP_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
+    bash "${HOST_DIR}/wait-healthy.sh" --private-only ariadnev-feed 2 >/dev/null \
     || fail "Matrix case 4 (reboot-style private unit health wait before tunnel start) failed"
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" docker compose -p ariadnev-feed start cloudflared >/dev/null
   PATH="${stub_bin}:${PATH}" STUB_STATE="${stub_state}" ARIADNEV_SRV_ROOT="$srv_root" \
-    bash "${HP_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null \
+    bash "${HOST_DIR}/wait-healthy.sh" ariadnev-feed 2 >/dev/null \
     || fail "Matrix case 4 (post-tunnel full health wait) failed"
   pass "4-matrix deploy and reboot-style unit start checks passed for tunnel OFF and tunnel ON"
 }
@@ -1209,7 +1264,7 @@ SH
 run_static_audit_and_signin_checks() {
   local script_name
   for script_name in sign-in-check.sh host-audit.sh; do
-    [[ -x "${HP_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HP_DIR}/${script_name}"
+    [[ -x "${HOST_DIR}/${script_name}" ]] || fail "Missing or non-executable ${HOST_DIR}/${script_name}"
   done
   pass "sign-in-check.sh and host-audit.sh exist and are executable"
 
@@ -1232,7 +1287,7 @@ SH
 
   local err_out="" err_rc=0
   err_out="$(PATH="${signin_stub_bin}:${PATH}" ARIADNEV_CURL_BIN="${signin_stub_bin}/curl" \
-    bash "${HP_DIR}/sign-in-check.sh" <<< "https://feed.ariadnev.com/auth/callback?error=access_denied&error_description=denied&state=any" 2>&1)" || err_rc=$?
+    bash "${HOST_DIR}/sign-in-check.sh" <<< "https://feed.ariadnev.com/auth/callback?error=access_denied&error_description=denied&state=any" 2>&1)" || err_rc=$?
   [[ "$err_rc" -ne 0 ]] || fail "sign-in-check.sh succeeded despite OAuth error callback"
   if grep -Fq "FAIL_STUB:" <<< "$err_out"; then
     fail "sign-in-check.sh invoked ak or curl during error callback refusal"
@@ -1241,7 +1296,7 @@ SH
 
   local state_out="" state_rc=0
   state_out="$(PATH="${signin_stub_bin}:${PATH}" ARIADNEV_CURL_BIN="${signin_stub_bin}/curl" \
-    bash "${HP_DIR}/sign-in-check.sh" <<< "https://feed.ariadnev.com/auth/callback?code=secret-auth-code-never-print&state=wrong-state" 2>&1)" || state_rc=$?
+    bash "${HOST_DIR}/sign-in-check.sh" <<< "https://feed.ariadnev.com/auth/callback?code=secret-auth-code-never-print&state=wrong-state" 2>&1)" || state_rc=$?
   [[ "$state_rc" -ne 0 ]] || fail "sign-in-check.sh succeeded despite OAuth state mismatch"
   if grep -Fq "FAIL_STUB:" <<< "$state_out"; then
     fail "sign-in-check.sh invoked ak or curl during state mismatch refusal"
@@ -1362,8 +1417,8 @@ SH
   mkdir -p "$audit_srv_30"
   local audit_30_out="" audit_30_rc=0
   audit_30_out="$(ARIADNEV_SRV_ROOT="$audit_srv_30" PATH="${audit_stub_bin}:${PATH}" \
-    STUB_CERT_DAYS=30 ARIADNEV_WIFI_IFACE=wlo1 \
-    bash "${HP_DIR}/host-audit.sh" 2>&1)" || audit_30_rc=$?
+    STUB_CERT_DAYS=30 ARIADNEV_WIFI_IFACE=wlp4s0 \
+    bash "${HOST_DIR}/host-audit.sh" 2>&1)" || audit_30_rc=$?
   [[ "$audit_30_rc" -ne 0 ]] || fail "host-audit.sh exited 0 when certificate expires in 30 days"
   if grep -Fq "FAIL_STUB:" <<< "$audit_30_out"; then
     fail "host-audit.sh invoked ak --reveal on 30-day certificate test"
@@ -1379,8 +1434,8 @@ SH
   mkdir -p "$audit_srv_120"
   local audit_120_out=""
   audit_120_out="$(ARIADNEV_SRV_ROOT="$audit_srv_120" PATH="${audit_stub_bin}:${PATH}" \
-    STUB_CERT_DAYS=120 ARIADNEV_WIFI_IFACE=wlo1 \
-    bash "${HP_DIR}/host-audit.sh" 2>&1)" \
+    STUB_CERT_DAYS=120 ARIADNEV_WIFI_IFACE=wlp4s0 \
+    bash "${HOST_DIR}/host-audit.sh" 2>&1)" \
     || fail "host-audit.sh failed when certificates expire in 120 days: ${audit_120_out}"
   local audit_120_file="${audit_srv_120}/state/host-audit.txt"
   [[ -f "$audit_120_file" ]] || fail "host-audit.sh did not create ${audit_120_file}"
@@ -1393,8 +1448,8 @@ SH
   mkdir -p "$audit_srv_vuln"
   local audit_vuln_rc=0
   ARIADNEV_SRV_ROOT="$audit_srv_vuln" PATH="${audit_stub_bin}:${PATH}" \
-    STUB_CERT_DAYS=120 STUB_ARCH_AUDIT_VULN=1 ARIADNEV_WIFI_IFACE=wlo1 \
-    bash "${HP_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_vuln_rc=$?
+    STUB_CERT_DAYS=120 STUB_ARCH_AUDIT_VULN=1 ARIADNEV_WIFI_IFACE=wlp4s0 \
+    bash "${HOST_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_vuln_rc=$?
   [[ "$audit_vuln_rc" -ne 0 ]] || fail "host-audit.sh exited 0 despite vulnerable package from arch-audit"
   pass "host-audit.sh fails when arch-audit --upgradable reports a vulnerable package"
 
@@ -1402,13 +1457,50 @@ SH
   mkdir -p "$audit_srv_sleep"
   local audit_sleep_rc=0
   ARIADNEV_SRV_ROOT="$audit_srv_sleep" PATH="${audit_stub_bin}:${PATH}" \
-    STUB_CERT_DAYS=120 STUB_LID_SWITCH=suspend ARIADNEV_WIFI_IFACE=wlo1 \
-    bash "${HP_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_sleep_rc=$?
+    STUB_CERT_DAYS=120 STUB_LID_SWITCH=suspend ARIADNEV_WIFI_IFACE=wlp4s0 \
+    bash "${HOST_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_sleep_rc=$?
   [[ "$audit_sleep_rc" -ne 0 ]] || fail "host-audit.sh exited 0 despite HandleLidSwitch=suspend drift"
   pass "host-audit.sh fails on HandleLidSwitch=suspend sleep drift"
 }
 
 run_static_tests() {
+  local -x BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
+  unset BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
+  unset -f ak docker python3
+  # Fixture interpreters must resolve to system tools, even with a synthetic HOME.
+  local -x PATH="/usr/bin:/bin:/usr/local/bin"
+  local -x STATIC_DOCKER_CLI
+  STATIC_DOCKER_CLI="$(type -P docker)" || fail "Docker CLI is required for static Compose validation"
+
+  STATIC_GUARD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ariadnev-static-guard.XXXXXX")"
+  local -x XDG_RUNTIME_DIR="$STATIC_GUARD_TMP"
+  # A client that bypasses the PATH guard must have no daemon to connect to.
+  local -x DOCKER_HOST="unix://${STATIC_GUARD_TMP}/no-daemon.sock"
+  cat > "${STATIC_GUARD_TMP}/docker" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+
+args=("$@")
+if [[ "${1:-}" == compose ]]; then
+  shift
+  while [[ "${1:-}" == -f || "${1:-}" == --profile ]]; do
+    shift 2
+  done
+  if [[ "${1:-}" == config ]]; then
+    exec "${STATIC_DOCKER_CLI:?}" "${args[@]}"
+  fi
+fi
+printf 'Static test refused a Docker command outside a fixture.\n' >&2
+exit 99
+SH
+  cat > "${STATIC_GUARD_TMP}/ak" <<'SH'
+#!/usr/bin/env bash
+printf 'Static test refused to call the vault outside a fixture.\n' >&2
+exit 99
+SH
+  chmod 0700 "${STATIC_GUARD_TMP}/docker" "${STATIC_GUARD_TMP}/ak"
+  PATH="${STATIC_GUARD_TMP}:${PATH}"
+
   run_static_safety_checks
   run_static_compose_checks
   run_static_backup_checks
@@ -1596,8 +1688,11 @@ if sub == "run":
     child_env = os.environ.copy()
     child_env.pop(key_env, None)
     child_env.update(data.get("entries") or {})
-    if os.environ.get("AK_SHIM_USE_PATH_DOCKER") == "1" and cmd[0] == "/usr/bin/docker":
-        cmd = ["docker", *cmd[1:]]
+    fixture_docker = os.environ.get("AK_SHIM_DOCKER")
+    if fixture_docker:
+        if cmd[0] != "/usr/bin/docker":
+            sys.exit("Static vault fixture expects the Docker deployment command")
+        cmd[0] = fixture_docker
     os.execvpe(cmd[0], cmd, child_env)
 
 sys.exit(2)
@@ -1606,12 +1701,12 @@ PY
 }
 
 run_host_tests() {
-  local refs_file="${HP_DIR}/secret-refs.txt"
+  local refs_file="${HOST_DIR}/secret-refs.txt"
   mapfile -t required_suffixes < <(awk '!/^[[:space:]]*(#|$)/ && $4 == "required" { print $2 }' "$refs_file")
   [[ ${#required_suffixes[@]} -eq 14 ]] || fail "Expected 14 required suffixes in secret-refs.txt, got ${#required_suffixes[@]}"
 
   local mem_out
-  mem_out="$(bash "${HP_DIR}/provision-secrets.sh" --prefix ARIADNEV_HOSTTEST_ --environment development --backend memory)"
+  mem_out="$(bash "${HOST_DIR}/provision-secrets.sh" --prefix ARIADNEV_HOSTTEST_ --environment development --backend memory)"
   local suffix
   for suffix in "${required_suffixes[@]}"; do
     grep -Fxq "ARIADNEV_HOSTTEST_${suffix} stored" <<< "$mem_out" || fail "Missing stored status for ${suffix} on --backend memory"
@@ -1628,7 +1723,7 @@ run_host_tests() {
   local shim_env_path="${HOST_TMP}/bin:${PATH}"
   local out1
   out1="$(AK_SHIM_STORE_DIR="${HOST_TMP}/store" PATH="$shim_env_path" \
-    bash "${HP_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development)"
+    bash "${HOST_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development)"
   for suffix in "${required_suffixes[@]}"; do
     grep -Fxq "ARIADNEV_TEST_${suffix} stored" <<< "$out1" || fail "Initial provisioning missed ${suffix}"
   done
@@ -1651,7 +1746,7 @@ run_host_tests() {
   local digests_before digests_after out2
   digests_before="$(sha256sum "${HOST_TMP}/store/"ARIADNEV_TEST_*)"
   out2="$(AK_SHIM_STORE_DIR="${HOST_TMP}/store" PATH="$shim_env_path" \
-    bash "${HP_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development)"
+    bash "${HOST_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development)"
   for suffix in "${required_suffixes[@]}"; do
     grep -Fxq "ARIADNEV_TEST_${suffix} exists" <<< "$out2" || fail "Idempotent run did not report exists for ${suffix}"
   done
@@ -1667,7 +1762,7 @@ run_host_tests() {
   old_pw_sha="$(sha256sum "${HOST_TMP}/store/ARIADNEV_TEST_IDENTITY_SIGNING_PFX_PASSWORD" | awk '{print $1}')"
 
   rot_out="$(AK_SHIM_STORE_DIR="${HOST_TMP}/store" PATH="$shim_env_path" \
-    bash "${HP_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development --project rehearsal --rotate IDENTITY_SIGNING_PFX)"
+    bash "${HOST_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development --project rehearsal --rotate IDENTITY_SIGNING_PFX)"
   grep -q "ARIADNEV_TEST_IDENTITY_SIGNING_PFX_PREVIOUS stored" <<< "$rot_out" || fail "Missing _PREVIOUS stored line"
   grep -q "ARIADNEV_TEST_IDENTITY_SIGNING_PFX stored" <<< "$rot_out" || fail "Missing new PFX stored line"
 
@@ -1684,7 +1779,7 @@ run_host_tests() {
 
   local valk_rot_out
   valk_rot_out="$(AK_SHIM_STORE_DIR="${HOST_TMP}/store" PATH="$shim_env_path" \
-    bash "${HP_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development --rotate VALKEY_PASSWORD)"
+    bash "${HOST_DIR}/provision-secrets.sh" --prefix ARIADNEV_TEST_ --environment development --rotate VALKEY_PASSWORD)"
   grep -q "ARIADNEV_TEST_VALKEY_PASSWORD stored" <<< "$valk_rot_out" || fail "VALKEY_PASSWORD rotation did not store new password"
   grep -q "ARIADNEV_TEST_VALKEY_CONNECTION_STRING stored" <<< "$valk_rot_out" || fail "VALKEY_PASSWORD rotation did not rebuild connection string"
 
@@ -1692,30 +1787,30 @@ run_host_tests() {
     mkdir -p "'"${HOST_TMP}/failbin"'"
     printf "#!/usr/bin/env bash\nexit 6\n" > "'"${HOST_TMP}/failbin/ak"'"
     chmod 0700 "'"${HOST_TMP}/failbin/ak"'"
-    source "'"${HP_DIR}/lib.sh"'"
+    source "'"${HOST_DIR}/lib.sh"'"
     check_ref_state ARIADNEV_TEST_WEB_CLIENT_SECRET >/dev/null 2>&1
   '); then
     fail "check_ref_state treated ak exit 6 as missing instead of failing"
   fi
   pass "VALKEY_PASSWORD rotation and fail-closed check_ref_state verified"
 
-  if bash "${HP_DIR}/compose-up.sh" --project rehearsal >/dev/null 2>&1; then
+  if bash "${HOST_DIR}/compose-up.sh" --project rehearsal >/dev/null 2>&1; then
     fail "compose-up.sh succeeded with missing image tag"
   fi
-  if (ARIADNEV_DEPLOY_CONTEXT="release" bash "${HP_DIR}/compose-up.sh" --project rehearsal "../bad-tag" >/dev/null 2>&1); then
+  if (ARIADNEV_DEPLOY_CONTEXT="release" bash "${HOST_DIR}/compose-up.sh" --project rehearsal "../bad-tag" >/dev/null 2>&1); then
     fail "compose-up.sh accepted malformed image tag"
   fi
-  if (unset ARIADNEV_DEPLOY_CONTEXT; bash "${HP_DIR}/compose-up.sh" --project production v0.3.0 >/dev/null 2>&1); then
+  if (unset ARIADNEV_DEPLOY_CONTEXT; bash "${HOST_DIR}/compose-up.sh" --project production v0.3.0 >/dev/null 2>&1); then
     fail "compose-up.sh allowed production without release context"
   fi
   pass "compose-up.sh refuses missing tag, malformed tag, and non-release production context"
 
-  bash "${HP_DIR}/preflight.sh"
+  bash "${HOST_DIR}/preflight.sh"
   pass "preflight.sh passed real host checks"
 
   HOST_AUDIT_TMP="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-host-audit.XXXXXX")"
   chmod 0700 "$HOST_AUDIT_TMP"
-  ARIADNEV_SRV_ROOT="${HOST_AUDIT_TMP}" bash "${HP_DIR}/host-audit.sh" \
+  ARIADNEV_SRV_ROOT="${HOST_AUDIT_TMP}" bash "${HOST_DIR}/host-audit.sh" \
     || fail "host-audit.sh failed real host checks"
   local host_audit_file="${HOST_AUDIT_TMP}/state/host-audit.txt"
   [[ -f "$host_audit_file" ]] || fail "host-audit.sh did not create ${host_audit_file}"
@@ -1762,7 +1857,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
     volumes:
       - pg-data:/var/lib/postgresql
-      - ${HP_DIR}/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/10-init-app-role.sh:ro
+      - ${HOST_DIR}/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/10-init-app-role.sh:ro
     secrets:
       - source: postgres_superuser_password
         target: postgres_superuser_password
@@ -1801,7 +1896,7 @@ YAML
     docker compose -p "$TEST_PROJECT_NAME" -f "$test_compose" up -d >/dev/null
   unset super_pw app_pw
 
-  bash "${HP_DIR}/wait-healthy.sh" "$TEST_PROJECT_NAME" 120 >/dev/null
+  bash "${HOST_DIR}/wait-healthy.sh" "$TEST_PROJECT_NAME" 120 >/dev/null
 
   local pg_cid
   pg_cid="$(docker compose -p "$TEST_PROJECT_NAME" -f "$test_compose" ps -q postgres)"
@@ -1870,7 +1965,7 @@ SQL
   chmod 0700 "$backup_dir"
 
   local backup_out dump_path
-  backup_out="$(bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir")"
+  backup_out="$(bash "${HOST_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir")"
   dump_path="$(printf '%s\n' "$backup_out" | grep -E '\.dump$' | tail -n 1)"
   [[ -n "$dump_path" && -f "$dump_path" ]] || fail "backup.sh did not produce a dump file"
   [[ "$(stat -c '%U:%a' "$dump_path")" == "$(id -un):600" ]] || fail "Dump ownership/mode mismatch on ${dump_path}"
@@ -1879,7 +1974,7 @@ SQL
   pass "backup.sh created user-owned mode-0600 dump with valid sha256"
 
   local verify_out
-  verify_out="$(bash "${HP_DIR}/verify-restore.sh" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir")"
+  verify_out="$(bash "${HOST_DIR}/verify-restore.sh" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir")"
   local mid
   for mid in \
     20261001000001_CreateMessagingTables \
@@ -1909,11 +2004,11 @@ SQL
   mut_counts="$(docker exec "$pg_cid" psql -At -U postgres -d platform -c "SELECT (SELECT count(*) FROM feed.sources) || ',' || (SELECT count(*) FROM feed.items) || ',' || (SELECT count(*) FROM identity.users);")"
   [[ "$mut_counts" == "2,2,2" ]] || fail "Expected mutated counts 2,2,2, got ${mut_counts}"
 
-  if bash "${HP_DIR}/restore.sh" "$dump_path" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir" >/dev/null 2>&1; then
+  if bash "${HOST_DIR}/restore.sh" "$dump_path" --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir" >/dev/null 2>&1; then
     fail "restore.sh succeeded without --confirm-production-restore"
   fi
 
-  bash "${HP_DIR}/restore.sh" "$dump_path" --confirm-production-restore --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir" >/dev/null
+  bash "${HOST_DIR}/restore.sh" "$dump_path" --confirm-production-restore --project "$TEST_PROJECT_NAME" --backup-dir "$backup_dir" >/dev/null
 
   local restored_counts
   restored_counts="$(docker exec "$pg_cid" psql -At -U postgres -d platform -c "SELECT (SELECT count(*) FROM feed.sources) || ',' || (SELECT count(*) FROM feed.items) || ',' || (SELECT count(*) FROM identity.users);")"
@@ -1926,7 +2021,7 @@ SQL
   create_retention_fixtures "$ret_host_dir" "host" "$keep_host" "$delete_host"
 
   local ret_out ret_dump_path
-  ret_out="$(bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason nightly --backup-dir "$ret_host_dir")"
+  ret_out="$(bash "${HOST_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason nightly --backup-dir "$ret_host_dir")"
   ret_dump_path="$(printf '%s\n' "$ret_out" | grep -E '\.dump$' | tail -n 1)"
   [[ -n "$ret_dump_path" && -f "$ret_dump_path" && -f "${ret_dump_path}.sha256" ]] || fail "Retention host backup did not produce new dump and sha256"
 
@@ -1949,7 +2044,7 @@ SQL
   chmod 0700 "$stopped_pg_dir"
   docker stop "$pg_cid" >/dev/null
   local stopped_out stopped_dump
-  stopped_out="$(bash "${HP_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason pre-deploy --backup-dir "$stopped_pg_dir")"
+  stopped_out="$(bash "${HOST_DIR}/backup.sh" --project "$TEST_PROJECT_NAME" --reason pre-deploy --backup-dir "$stopped_pg_dir")"
   stopped_dump="$(printf '%s\n' "$stopped_out" | grep -E '\.dump$' | tail -n 1)"
   [[ -n "$stopped_dump" && -f "$stopped_dump" && -f "${stopped_dump}.sha256" ]] || fail "backup.sh on stopped postgres did not create dump and sha256"
   (cd "$(dirname "$stopped_dump")" && sha256sum -c "$(basename "${stopped_dump}.sha256")" >/dev/null) || fail "Checksum validation failed for stopped-postgres dump ${stopped_dump}"

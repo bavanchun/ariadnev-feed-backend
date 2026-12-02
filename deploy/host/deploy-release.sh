@@ -247,6 +247,11 @@ main() {
     exit 1
   fi
 
+  if ! git -C "$source_dir" cat-file -e "$COMMIT:deploy/host/compose-up.sh" 2>/dev/null; then
+    printf 'Release %s does not contain the host deployment bundle.\n' "$TAG" >&2
+    exit 1
+  fi
+
   local worktree="${SRV}/releases/${TAG}"
   local worktree_status="create"
   if [[ -e "$worktree" ]]; then
@@ -281,7 +286,7 @@ Release check passed:
     1. Acquire ${SRV}/state/deploy.lock
     2. Prepare detached worktree at ${worktree}
     3. Build ariadnev-feed-api:${TAG} and ariadnev-feed-ingestion:${TAG}
-    4. Run pre-deploy backup if database volume/container exists
+    4. Initialize PostgreSQL when absent, then take and verify the pre-deploy backup
     5. Run compose-up.sh --project production ${TAG} --ops migrate
     6. Switch ${SRV}/current atomically and install systemd user units
     7. Start production stack, wait for health, prune old releases
@@ -312,85 +317,48 @@ EOF
   docker build --target ingestion -t "ariadnev-feed-ingestion:${TAG}" \
     --build-arg "VERSION=${TAG}" --build-arg "REVISION=${COMMIT}" "$worktree"
 
-  local has_pg="false"
-  local pg_container_any=""
+  local pg_container_any
   pg_container_any="$(docker ps -a -q \
     --filter "label=com.docker.compose.project=ariadnev-feed" \
-    --filter "label=com.docker.compose.service=postgres" | head -n1 || true)"
-  if docker volume inspect ariadnev-feed_pg-data >/dev/null 2>&1 || [[ -n "$pg_container_any" ]]; then
-    has_pg="true"
-  fi
-
-  local initial_deploy="false"
-  local dump_path=""
-  local before_count=""
-  if [[ "$has_pg" == "true" ]]; then
-    local backup_out
-    backup_out="$("${worktree}/deploy/hp/backup.sh" --project ariadnev-feed --reason pre-deploy --backup-dir "${SRV}/backups")"
-    dump_path="$(printf '%s\n' "$backup_out" | grep -E '\.dump$' | tail -n1 || true)"
-    if [[ -z "$dump_path" || ! -f "$dump_path" || ! -f "${dump_path}.sha256" ]]; then
-      printf 'Pre-deploy backup missing expected .dump or .sha256 artifact (got "%s").\n' "$dump_path" >&2
-      exit 1
-    fi
-
-    local running_pg=""
-    running_pg="$(resolve_running_postgres)"
-    if [[ -z "$running_pg" && -n "$pg_container_any" ]]; then
-      docker start "$pg_container_any" >/dev/null 2>&1 || true
-      running_pg="$(resolve_running_postgres)"
-    fi
-    if [[ -n "$running_pg" ]]; then
-      local pg_wait=0
-      while (( pg_wait < 20 )); do
-        if docker exec "$running_pg" pg_isready -U postgres -d platform >/dev/null 2>&1; then
-          break
-        fi
-        sleep 1
-        pg_wait=$((pg_wait + 1))
-      done
-      before_count="$(query_ef_migrations_total "$running_pg" || true)"
-    fi
-  else
-    initial_deploy="true"
-    printf 'Initial deploy, no pg-data volume found; skipping pre-deploy backup.\n'
-  fi
+    --filter "label=com.docker.compose.service=postgres" | head -n1)"
 
   MIGRATE_PHASE="true"
-  "${worktree}/deploy/hp/compose-up.sh" --project production "$TAG" --ops migrate
+  if [[ -z "$pg_container_any" ]] && ! docker volume inspect ariadnev-feed_pg-data >/dev/null 2>&1; then
+    if [[ -f "${SRV}/state/deployed-tag" || -f "${SRV}/state/public-enabled" ]]; then
+      printf 'Refusing to initialize missing PostgreSQL for an existing deployment.\n' >&2
+      exit 1
+    fi
+    "${worktree}/deploy/host/compose-up.sh" --project production "$TAG" --ops bootstrap
+  fi
+
+  local backup_out dump_path
+  backup_out="$("${worktree}/deploy/host/backup.sh" --project ariadnev-feed --reason pre-deploy --backup-dir "${SRV}/backups")"
+  dump_path="$(printf '%s\n' "$backup_out" | grep -E '\.dump$' | tail -n1 || true)"
+  if [[ -z "$dump_path" || ! -f "$dump_path" || ! -f "${dump_path}.sha256" ]]; then
+    printf 'Pre-deploy backup missing expected dump or checksum.\n' >&2
+    exit 1
+  fi
+  (cd "$(dirname "$dump_path")" && sha256sum --status -c "$(basename "$dump_path").sha256")
+
+  local running_pg before_count=""
+  running_pg="$(resolve_running_postgres)"
+  if [[ -n "$running_pg" ]]; then
+    before_count="$(query_ef_migrations_total "$running_pg" || true)"
+  fi
+
+  "${worktree}/deploy/host/compose-up.sh" --project production "$TAG" --ops migrate
   MIGRATE_PHASE="false"
 
-  local after_pg="" after_count=""
+  local after_pg after_count=""
   after_pg="$(resolve_running_postgres)"
   if [[ -n "$after_pg" ]]; then
     after_count="$(query_ef_migrations_total "$after_pg" || true)"
   fi
 
-  if [[ "$initial_deploy" == "true" ]]; then
-    if [[ "$after_count" =~ ^[0-9]+$ ]]; then
-      if (( after_count > 0 )); then
-        MIGRATION_APPLIED="yes"
-      else
-        MIGRATION_APPLIED="no"
-      fi
-    else
-      MIGRATION_APPLIED="yes"
-    fi
-  else
-    if ! [[ "$before_count" =~ ^[0-9]+$ && "$after_count" =~ ^[0-9]+$ ]]; then
-      # Fail-safe to conservative warning when before/after migration counts cannot both be read.
-      MIGRATION_APPLIED="yes"
-    elif (( after_count > before_count )); then
-      MIGRATION_APPLIED="yes"
-    else
-      MIGRATION_APPLIED="no"
-    fi
+  if ! [[ "$before_count" =~ ^[0-9]+$ && "$after_count" =~ ^[0-9]+$ ]] || (( after_count > before_count )); then
+    MIGRATION_APPLIED="yes"
   fi
-
-  if [[ -n "$dump_path" ]]; then
-    write_atomic "${SRV}/state/migration-applied" "${MIGRATION_APPLIED} ${dump_path}"
-  else
-    write_atomic "${SRV}/state/migration-applied" "${MIGRATION_APPLIED}"
-  fi
+  write_atomic "${SRV}/state/migration-applied" "${MIGRATION_APPLIED} ${dump_path}"
 
   local old_deployed=""
   if [[ -f "${SRV}/state/deployed-tag" ]]; then
@@ -405,9 +373,9 @@ EOF
   fi
   write_atomic "${SRV}/state/deployed-tag" "$TAG"
 
-  "${SRV}/current/deploy/hp/compose-up.sh" --project production "$TAG"
-  "${SRV}/current/deploy/hp/wait-healthy.sh" ariadnev-feed "${ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC:-240}"
-  "${SRV}/current/deploy/hp/install-units.sh"
+  "${SRV}/current/deploy/host/compose-up.sh" --project production "$TAG"
+  "${SRV}/current/deploy/host/wait-healthy.sh" ariadnev-feed "${ARIADNEV_WAIT_HEALTHY_TIMEOUT_SEC:-240}"
+  "${SRV}/current/deploy/host/install-units.sh"
   check_public_health
 
   DEPLOY_COMPLETED="true"

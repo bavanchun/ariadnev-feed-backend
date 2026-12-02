@@ -113,14 +113,13 @@ audit_vault_certs() {
     fi
 
     local eval_out="" eval_rc=0
-    eval_out="$(python3 - "$json_out" <<'PY'
+    eval_out="$(printf '%s' "$json_out" | python3 /dev/fd/3 3<<'PY'
 from datetime import datetime, timezone
 import json
 import sys
 
-raw = sys.argv[1]
 try:
-    payload = json.loads(raw)
+    payload = json.load(sys.stdin)
 except Exception:
     print("FAIL (missing_expiry_metadata)")
     sys.exit(1)
@@ -257,7 +256,7 @@ audit_idle_daemons() {
 }
 
 audit_wifi_power_save() {
-  local iface="${ARIADNEV_WIFI_IFACE:-wlo1}"
+  local iface="${ARIADNEV_WIFI_IFACE:-wlp4s0}"
   if [[ -e "/sys/class/net/${iface}" || -n "${ARIADNEV_WIFI_IFACE:-}" ]]; then
     if ! command -v iw >/dev/null 2>&1; then
       add_line "wifi_power_save: FAIL (${iface}: iw_unavailable)"

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=deploy/hp/lib.sh
+# shellcheck source=deploy/host/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
 TARGET_PROJECT="${1:-ariadnev-feed-rehearsal}"

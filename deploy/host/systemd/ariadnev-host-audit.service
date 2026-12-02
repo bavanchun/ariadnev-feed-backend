@@ -3,4 +3,4 @@ Description=AriadnevFeed weekly host security and certificate audit
 
 [Service]
 Type=oneshot
-ExecStart=%h/srv/ariadnev-feed/current/deploy/hp/host-audit.sh
+ExecStart=%h/srv/ariadnev-feed/current/deploy/host/host-audit.sh

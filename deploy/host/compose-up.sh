@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=deploy/hp/lib.sh
+# shellcheck source=deploy/host/lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 
 BUNDLE_DIR=""
@@ -17,7 +17,7 @@ trap cleanup EXIT
 
 usage() {
   cat >&2 <<'EOF'
-Usage: compose-up.sh --project production|rehearsal <image-tag> [--ops migrate] [--backend <backend>]
+Usage: compose-up.sh --project production|rehearsal <image-tag> [--ops bootstrap|migrate] [--backend <backend>]
 EOF
   exit 2
 }
@@ -222,8 +222,8 @@ main() {
       --ops)
         [[ $# -ge 2 ]] || usage
         ops_mode="$2"
-        if [[ "$ops_mode" != "migrate" ]]; then
-          printf 'Unsupported --ops mode "%s"; expected migrate.\n' "$ops_mode" >&2
+        if [[ "$ops_mode" != "bootstrap" && "$ops_mode" != "migrate" ]]; then
+          printf 'Unsupported --ops mode "%s"; expected bootstrap or migrate.\n' "$ops_mode" >&2
           exit 2
         fi
         shift 2 ;;
@@ -353,10 +353,12 @@ main() {
     -f "$release_override"
     -f "$optional_override"
   )
-  if [[ "$public_enabled" == "true" ]]; then
+  if [[ "$public_enabled" == "true" && "$ops_mode" != "bootstrap" ]]; then
     compose_args+=(--profile public)
   fi
-  if [[ "$ops_mode" == "migrate" ]]; then
+  if [[ "$ops_mode" == "bootstrap" ]]; then
+    compose_args+=(up -d --wait postgres)
+  elif [[ "$ops_mode" == "migrate" ]]; then
     compose_args+=(--profile ops run --rm migrate)
   else
     compose_args+=(up -d --wait --remove-orphans)
