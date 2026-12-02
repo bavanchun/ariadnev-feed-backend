@@ -3,6 +3,8 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
 SRV="${ARIADNEV_SRV_ROOT:-${HOME}/srv/ariadnev-feed}"
 
 TAG=""
@@ -227,6 +229,9 @@ main() {
     printf 'Invalid release tag "%s"; expected v<major>.<minor>.<patch>.\n' "$TAG" >&2
     exit 2
   fi
+  if [[ "$CHECK_ONLY" != "true" ]]; then
+    require_feed_firewall
+  fi
 
   local source_dir="${SRV}/source"
   if ! git -C "$source_dir" rev-parse --git-dir >/dev/null 2>&1; then
@@ -247,8 +252,8 @@ main() {
     exit 1
   fi
 
-  if ! git -C "$source_dir" cat-file -e "$COMMIT:deploy/host/compose-up.sh" 2>/dev/null; then
-    printf 'Release %s does not contain the host deployment bundle.\n' "$TAG" >&2
+  if ! git -C "$source_dir" grep -Fq require_feed_firewall "$COMMIT" -- deploy/host/compose-up.sh; then
+    printf 'Release %s does not contain the host deployment bundle with a firewall startup guard.\n' "$TAG" >&2
     exit 1
   fi
 

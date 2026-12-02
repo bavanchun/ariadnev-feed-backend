@@ -3,6 +3,8 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
 
 usage() {
   cat >&2 <<'EOF'
@@ -117,6 +119,7 @@ main() {
     sha256sum -c "$(basename "$sha_file")" >/dev/null
   )
 
+  require_feed_firewall "$project"
   printf 'Step 2/6: Taking pre-restore backup...\n'
   bash "${SCRIPT_DIR}/backup.sh" --project "$project" --reason pre-restore --backup-dir "$backup_dir"
 
@@ -147,6 +150,7 @@ main() {
   local pg_state
   pg_state="$(docker inspect --format '{{.State.Status}}' "$PG_CONTAINER")"
   if [[ "$pg_state" != "running" ]]; then
+    require_feed_firewall "$project"
     docker start "$PG_CONTAINER" >/dev/null
   fi
   wait_for_postgres_ready "$PG_CONTAINER"
@@ -178,6 +182,7 @@ main() {
 
   printf 'Step 6/6: Restarting stopped services and waiting for health...\n'
   if [[ ${#stopped_services[@]} -gt 0 ]]; then
+    require_feed_firewall "$project"
     docker compose -p "$project" start "${stopped_services[@]}"
   fi
   bash "${SCRIPT_DIR}/wait-healthy.sh" "$project"

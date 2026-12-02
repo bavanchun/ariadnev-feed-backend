@@ -2,6 +2,9 @@
 set -euo pipefail
 umask 077
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
 SRV="${ARIADNEV_SRV_ROOT:-${HOME}/srv/ariadnev-feed}"
 
 usage() {
@@ -103,6 +106,13 @@ main() {
     exit 1
   fi
 
+  if [[ ! -x "${worktree}/deploy/host/compose-up.sh" || ! -x "${worktree}/deploy/host/wait-healthy.sh" ]] \
+    || ! git -C "$worktree" grep -Fq require_feed_firewall HEAD -- deploy/host/compose-up.sh; then
+    printf 'Rollback target %s does not contain the host deployment bundle with a firewall startup guard.\n' "$tag" >&2
+    exit 1
+  fi
+  require_feed_firewall
+
   mkdir -p "${SRV}/state"
   chmod 0700 "${SRV}/state"
 
@@ -115,11 +125,6 @@ main() {
       exit 1
     fi
     export ARIADNEV_DEPLOY_LOCK_HELD=1
-  fi
-
-  if [[ ! -x "${worktree}/deploy/host/compose-up.sh" || ! -x "${worktree}/deploy/host/wait-healthy.sh" ]]; then
-    printf 'Rollback target %s does not contain the host deployment bundle.\n' "$tag" >&2
-    exit 1
   fi
 
   if ! docker image inspect "ariadnev-feed-api:${tag}" >/dev/null 2>&1 \

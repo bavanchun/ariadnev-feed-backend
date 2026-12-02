@@ -19,6 +19,11 @@ table inet ariadnev_feed {
         }
     }
 
+    set public_uplinks {
+        type ifname
+        elements = { "wlp4s0", "enp2s0" }
+    }
+
     set non_public_ipv4 {
         type ipv4_addr
         flags interval
@@ -46,7 +51,6 @@ table inet ariadnev_feed {
 
     chain feed_input {
         iifname { "af-prod-edge", "af-prod-egress", "af-reh-edge", "af-reh-egress" } ip daddr 172.17.0.1 udp dport 53 counter accept
-        iifname { "af-prod-edge", "af-prod-egress", "af-reh-edge", "af-reh-egress" } ip daddr 172.17.0.1 tcp dport 53 counter accept
         # Replies to the host's loopback Grafana connection, including docker-proxy.
         iifname { "af-prod-ops", "af-reh-ops" } ct direction reply ct state established tcp sport 3000 counter accept
         counter drop
@@ -64,11 +68,11 @@ table inet ariadnev_feed {
         iifname "af-reh-egress" oifname "af-reh-egress" ip daddr 172.30.242.0/24 accept
         iifname "af-reh-ops" oifname "af-reh-ops" ip daddr 172.30.243.0/24 accept
         ip daddr @non_public_ipv4 counter drop
-        oifname "wlp4s0" iifname { "af-prod-edge", "af-prod-egress", "af-reh-edge", "af-reh-egress" } tcp dport 443 counter accept
-        oifname "wlp4s0" iifname "af-prod-edge" ip saddr 172.30.250.10 tcp dport 7844 counter accept
-        oifname "wlp4s0" iifname "af-prod-edge" ip saddr 172.30.250.10 udp dport 7844 counter accept
-        oifname "wlp4s0" iifname "af-reh-edge" ip saddr 172.30.240.10 tcp dport 7844 counter accept
-        oifname "wlp4s0" iifname "af-reh-edge" ip saddr 172.30.240.10 udp dport 7844 counter accept
+        oifname @public_uplinks iifname { "af-prod-edge", "af-prod-egress", "af-reh-edge", "af-reh-egress" } tcp dport 443 counter accept
+        oifname @public_uplinks iifname "af-prod-edge" ip saddr 172.30.250.10 tcp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-prod-edge" ip saddr 172.30.250.10 udp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-reh-edge" ip saddr 172.30.240.10 tcp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-reh-edge" ip saddr 172.30.240.10 udp dport 7844 counter accept
         counter drop
     }
 }

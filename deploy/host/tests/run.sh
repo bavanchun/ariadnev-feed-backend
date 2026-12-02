@@ -160,6 +160,7 @@ for proj in ("production", "rehearsal"):
         raise AssertionError(f"No services resolved for {proj}")
 
     for svc_name, svc in services.items():
+        assert svc.get("restart") == "no", f"[{proj}] {svc_name} must start through a guarded entry point"
         if svc_name in {"api", "ingestion", "cloudflared"}:
             assert svc.get("dns") == ["172.17.0.1"], f"[{proj}] {svc_name} resolver must match the firewall"
         image = svc.get("image") or ""
@@ -208,7 +209,7 @@ for proj in ("production", "rehearsal"):
         raise AssertionError(f"[{proj}] cloudflared missing fixed edge ipv4_address")
     edge_bridge = networks["edge"]["driver_opts"]["com.docker.network.bridge.name"]
     for protocol in ("tcp", "udp"):
-        assert f'iifname "{edge_bridge}" ip saddr {cf_ip} {protocol} dport 7844' in firewall
+        assert f'oifname @public_uplinks iifname "{edge_bridge}" ip saddr {cf_ip} {protocol} dport 7844' in firewall
     api_env = (services.get("api") or {}).get("environment") or {}
     trusted_proxy = api_env.get("Hosting__TrustedProxyNetworks__0")
     if trusted_proxy != f"{cf_ip}/32":
@@ -847,6 +848,9 @@ SH
 set -euo pipefail
 state_dir="${STUB_STATE:?STUB_STATE must be set}"
 case "$*" in
+  "is-active --quiet ariadnev-feed-firewall.service")
+    exit 0
+    ;;
   *"link"*"ariadnev-feed.service"*)
     : > "${state_dir}/feed-unit-linked"
     ;;
@@ -1484,12 +1488,14 @@ SH
 run_static_firewall_checks() {
   local rules="${HOST_DIR}/firewall.nft"
   local unit="${HOST_DIR}/systemd/ariadnev-feed-firewall.service"
-  python3 - "$rules" "$unit" <<'PY'
+  local unit_dir="${HOST_DIR}/systemd"
+  python3 - "$rules" "$unit" "$unit_dir" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-rules, unit = (Path(path).read_text() for path in sys.argv[1:])
+rules, unit = (Path(path).read_text() for path in sys.argv[1:3])
+unit_dir = Path(sys.argv[3])
 assert re.findall(r"^(?:destroy )?table .*", rules, re.M) == [
     "destroy table inet ariadnev_feed", "table inet ariadnev_feed {",
 ]
@@ -1502,16 +1508,52 @@ for hook in ("input", "forward"):
         f"iifname . ip saddr @feed_sources jump feed_{hook}",
         "iifname @feed_bridges counter drop",
     ]
-for protocol in ("tcp", "udp"):
-    assert f"ip daddr 172.17.0.1 {protocol} dport 53 counter accept" in rules
+assert "ip daddr 172.17.0.1 udp dport 53 counter accept" in rules
+assert "tcp dport 53 " not in rules
+uplinks = re.search(r"set public_uplinks \{(.*?)\n    \}", rules, re.S)[1]
+assert set(re.findall(r'"([^"]+)"', uplinks)) == {"wlp4s0", "enp2s0"}
 forward = rules.split("chain feed_forward {", 1)[1]
-assert forward.index("ct status dnat counter drop") < forward.index('oifname "wlp4s0"')
-assert forward.index("ip daddr @non_public_ipv4 counter drop") < forward.index('oifname "wlp4s0"')
+assert forward.index("ct status dnat counter drop") < forward.index("oifname @public_uplinks")
+assert forward.index("ip daddr @non_public_ipv4 counter drop") < forward.index("oifname @public_uplinks")
+assert all(
+    line.strip().startswith("oifname @public_uplinks ")
+    for line in forward.splitlines() if "dport" in line and "accept" in line
+)
 assert "Before=docker.service docker.socket shutdown.target" in unit
 assert "ExecStart=/usr/bin/nft -f /etc/ariadnev-feed-firewall.nft" in unit
 assert "ExecStop=" not in unit
+for name in ("ariadnev-feed.service", "ariadnev-feed-tunnel.service"):
+    service = (unit_dir / name).read_text()
+    assert service.index("ExecStartPre=/usr/bin/systemctl is-active --quiet ariadnev-feed-firewall.service") < service.index("ExecStart=")
 PY
   pass "firewall hooks only filter traffic from reserved feed bridges"
+
+  local stub_state="${STATIC_GUARD_TMP}/firewall-active"
+  cat > "${STATIC_GUARD_TMP}/systemctl" <<'SH'
+#!/usr/bin/env bash
+[[ "$*" == "is-active --quiet ariadnev-feed-firewall.service" ]] || exit 99
+[[ -e "${STATIC_FIREWALL_STATE:?}" ]]
+SH
+  chmod 0700 "${STATIC_GUARD_TMP}/systemctl"
+
+  local -x STATIC_FIREWALL_STATE="$stub_state"
+  local error project
+  for project in production rehearsal; do
+    if error="$(ARIADNEV_DEPLOY_CONTEXT=release bash "${HOST_DIR}/compose-up.sh" --project "$project" v0.3.0 2>&1)"; then
+      fail "compose-up.sh started $project with the firewall inactive"
+    fi
+    [[ "$error" == *"requires an active ariadnev-feed-firewall.service"* ]] \
+      || fail "compose-up.sh rejected $project for the wrong reason"
+  done
+  if error="$(bash "${HOST_DIR}/deploy-release.sh" v0.3.0 2>&1)"; then
+    fail "deploy-release.sh started with the firewall inactive"
+  fi
+  [[ "$error" == *"requires an active ariadnev-feed-firewall.service"* ]] \
+    || fail "deploy-release.sh refused for the wrong reason"
+  : > "$stub_state"
+  require_feed_firewall || fail "active firewall was rejected"
+  unlink "${STATIC_GUARD_TMP}/systemctl"
+  pass "feed startup refuses an inactive firewall"
 }
 
 run_static_tests() {

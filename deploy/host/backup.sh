@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
 usage() {
   cat >&2 <<'EOF'
 Usage: backup.sh --project NAME [--reason nightly|pre-deploy|pre-restore] [--dry-run] [--backup-dir DIR]
@@ -243,6 +247,7 @@ main() {
   local pg_state
   pg_state="$(docker inspect --format '{{.State.Status}}' "$PG_CONTAINER")"
   if [[ "$pg_state" != "running" ]]; then
+    require_feed_firewall "$project"
     docker start "$PG_CONTAINER" >/dev/null
     STARTED_TEMPORARILY=true
   fi
