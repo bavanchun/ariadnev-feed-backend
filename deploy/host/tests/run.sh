@@ -160,7 +160,8 @@ for proj in ("production", "rehearsal"):
         raise AssertionError(f"No services resolved for {proj}")
 
     for svc_name, svc in services.items():
-        assert svc.get("restart") == "no", f"[{proj}] {svc_name} must start through a guarded entry point"
+        expected_restart = "no" if svc_name == "migrate" else "unless-stopped"
+        assert svc.get("restart") == expected_restart, f"[{proj}] {svc_name} must use restart: {expected_restart}"
         if svc_name in {"api", "ingestion", "cloudflared"}:
             assert svc.get("dns") == ["172.17.0.1"], f"[{proj}] {svc_name} resolver must match the firewall"
         image = svc.get("image") or ""
@@ -1416,6 +1417,12 @@ HandleLidSwitchExternalPower=ignore
 EOF
 SH
 
+  cat > "${audit_stub_bin}/systemctl" <<'SH'
+#!/usr/bin/env bash
+[[ "$*" == "is-active --quiet ariadnev-feed-firewall.service" ]] || exit 99
+[[ "${STUB_FIREWALL_STATE:-active}" == "active" ]]
+SH
+
   cat > "${audit_stub_bin}/pgrep" <<'SH'
 #!/usr/bin/env bash
 exit 1
@@ -1432,6 +1439,7 @@ SH
     "${audit_stub_bin}/arch-audit" \
     "${audit_stub_bin}/ak" \
     "${audit_stub_bin}/systemd-analyze" \
+    "${audit_stub_bin}/systemctl" \
     "${audit_stub_bin}/pgrep" \
     "${audit_stub_bin}/iw"
 
@@ -1456,7 +1464,7 @@ SH
   mkdir -p "$audit_srv_120"
   local audit_120_out=""
   audit_120_out="$(ARIADNEV_SRV_ROOT="$audit_srv_120" PATH="${audit_stub_bin}:${PATH}" \
-    STUB_CERT_DAYS=120 ARIADNEV_WIFI_IFACE=wlp4s0 \
+    STUB_CERT_DAYS=120 STUB_FIREWALL_STATE=active ARIADNEV_WIFI_IFACE=wlp4s0 \
     bash "${HOST_DIR}/host-audit.sh" 2>&1)" \
     || fail "host-audit.sh failed when certificates expire in 120 days: ${audit_120_out}"
   local audit_120_file="${audit_srv_120}/state/host-audit.txt"
@@ -1464,7 +1472,21 @@ SH
   [[ "$(stat -c '%a' "$audit_120_file")" == "600" ]] \
     || fail "Expected mode 0600 on ${audit_120_file}, got $(stat -c '%a' "$audit_120_file")"
   grep -Fq "overall_status: ok" "$audit_120_file" || fail "host-audit.txt missing overall_status: ok"
+  grep -Fxq "feed_firewall: ok (ariadnev-feed-firewall.service is active)" "$audit_120_file" \
+    || fail "host-audit.txt missing the active firewall result"
   pass "host-audit.sh passes on 120-day certificates with overall_status: ok"
+
+  local audit_srv_firewall="${STATIC_AUDIT_TMP}/srv-firewall"
+  local audit_firewall_rc=0
+  ARIADNEV_SRV_ROOT="$audit_srv_firewall" PATH="${audit_stub_bin}:${PATH}" \
+    STUB_CERT_DAYS=120 STUB_FIREWALL_STATE=inactive ARIADNEV_WIFI_IFACE=wlp4s0 \
+    bash "${HOST_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_firewall_rc=$?
+  [[ "$audit_firewall_rc" -eq 1 ]] || fail "host-audit.sh did not fail on an inactive firewall"
+  local audit_firewall_file="${audit_srv_firewall}/state/host-audit.txt"
+  grep -Fxq "feed_firewall: FAIL (ariadnev-feed-firewall.service is not active)" "$audit_firewall_file" \
+    || fail "host-audit.txt missing the inactive firewall alert"
+  grep -Fxq "overall_status: failed" "$audit_firewall_file" || fail "host-audit.txt missing overall_status: failed"
+  pass "host-audit.sh fails and records an alert when the firewall is inactive"
 
   local audit_srv_vuln="${STATIC_AUDIT_TMP}/srv-vuln"
   mkdir -p "$audit_srv_vuln"

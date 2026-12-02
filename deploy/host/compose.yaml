@@ -8,7 +8,7 @@ x-host-dns: &host-dns [172.17.0.1]
 services:
   postgres:
     image: pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
-    restart: "no"
+    restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
     read_only: false
     security_opt:
@@ -51,7 +51,7 @@ services:
   rabbitmq:
     image: rabbitmq:4.3.7@sha256:6c988780c85e08b7f12395973b89bda8fb3fe2f656498a74b1479a37f9903e48
     hostname: rabbitmq
-    restart: "no"
+    restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
     read_only: false
     security_opt:
@@ -85,7 +85,7 @@ services:
   valkey:
     image: valkey/valkey:9.2.0@sha256:1c2b25b09f354c66fe994733acdf12fcfd4bdf6f3bd92b88a93a70378d884056
     user: "999:999"
-    restart: "no"
+    restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
     read_only: false
     cap_drop:
@@ -124,7 +124,7 @@ services:
 
   otel-lgtm:
     image: grafana/otel-lgtm:0.41.1@sha256:1b852b77d7bcadb7699bfe7c78a51d059dff85168de674728cf7abf4474645e5
-    restart: "no"
+    restart: unless-stopped
     security_opt:
       - "no-new-privileges:true"
     logging: *default-logging
@@ -187,7 +187,7 @@ services:
   ingestion:
     dns: *host-dns
     image: ariadnev-feed-ingestion:unset@sha256:0000000000000000000000000000000000000000000000000000000000000000
-    restart: "no"
+    restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
     read_only: false
     cap_drop:
@@ -237,7 +237,7 @@ services:
   api:
     dns: *host-dns
     image: ariadnev-feed-api:unset@sha256:0000000000000000000000000000000000000000000000000000000000000000
-    restart: "no"
+    restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
     read_only: false
     cap_drop:
@@ -317,7 +317,7 @@ services:
     image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     profiles:
       - public
-    restart: "no"
+    restart: unless-stopped
     # Docker Compose refuses environment-sourced secrets when read_only is true.
     read_only: false
     cap_drop:
