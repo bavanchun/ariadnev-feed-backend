@@ -5,6 +5,16 @@ hp_dir() {
   cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P
 }
 
+secret_runtime_dir() {
+  local runtime="${XDG_RUNTIME_DIR:-}"
+  if [[ "$runtime" != /* || ! -d "$runtime" || ! -O "$runtime" ]] ||
+    [[ "$(stat -f -c %T -- "$runtime")" != "tmpfs" || "$(stat -Lc %a -- "$runtime")" != "700" ]]; then
+    printf 'Secret handling requires a user-owned XDG_RUNTIME_DIR with mode 0700 on tmpfs.\n' >&2
+    return 1
+  fi
+  mktemp -d -- "$runtime/$1.XXXXXX"
+}
+
 project_name() {
   local target="${1:-}"
   case "$target" in

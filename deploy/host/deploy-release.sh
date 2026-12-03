@@ -171,8 +171,6 @@ PY
     docker image rm "ariadnev-feed-api:${old_tag}" >/dev/null 2>&1 || true
     docker image rm "ariadnev-feed-ingestion:${old_tag}" >/dev/null 2>&1 || true
   done
-
-  docker builder prune --filter until=168h -f >/dev/null 2>&1 || true
 }
 
 check_public_health() {

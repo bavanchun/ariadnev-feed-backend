@@ -14,6 +14,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 usage() {
   cat >&2 <<'EOF'
@@ -270,6 +272,7 @@ main() {
     require_release_context
   fi
   require_feed_firewall "$proj_name"
+  BUNDLE_DIR="$(secret_runtime_dir ariadnev-bundle)"
 
   local base_compose="${SCRIPT_DIR}/compose.yaml"
   local project_compose="${SCRIPT_DIR}/projects/${project}.yaml"
@@ -319,9 +322,6 @@ main() {
   local optional_override="${SCRIPT_DIR}/compose.optional-secrets.yaml"
   write_release_override "$release_override" "$image_tag"
   write_optional_secrets_override "$base_compose" "$optional_override" "${missing_optional_vars[@]}"
-
-  BUNDLE_DIR="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-bundle.XXXXXX")"
-  chmod 0700 "$BUNDLE_DIR"
 
   local key_file="${BUNDLE_DIR}/deploy.key"
   local akv_file="${BUNDLE_DIR}/deploy.akv"

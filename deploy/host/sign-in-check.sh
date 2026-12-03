@@ -4,6 +4,10 @@ umask 077
 
 # Interactive PKCE sign-in and token-exchange verification for the production API.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
 API_BASE="${ARIADNEV_API_BASE_URL:-https://feed-api.ariadnev.com}"
 REDIRECT_URI="${ARIADNEV_REDIRECT_URI:-https://feed.ariadnev.com/auth/callback}"
 CLIENT_ID="ariadnev-feed-web"
@@ -17,6 +21,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 usage() {
   cat >&2 <<'EOF'
@@ -61,8 +67,7 @@ main() {
   require_cmd python3
   require_cmd shred
 
-  TMP_DIR="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-sign-in-check.XXXXXX")"
-  chmod 0700 "$TMP_DIR"
+  TMP_DIR="$(secret_runtime_dir ariadnev-sign-in-check)"
 
   local verifier_file="${TMP_DIR}/code_verifier"
   local state_file="${TMP_DIR}/state"

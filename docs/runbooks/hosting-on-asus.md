@@ -74,6 +74,8 @@ Compose injects secrets from `DEPLOY_<suffix>` environment bindings into `/run/s
 
 ### Initial provisioning
 
+Provisioning, attended Compose startup and the sign-in check require a user-owned `XDG_RUNTIME_DIR` with mode `0700` on tmpfs. They create private temporary directories there and clean them up on normal exit, interrupt and termination.
+
 Run `deploy/host/provision-secrets.sh` to generate missing passwords (`openssl rand`), build connection strings in memory, and generate RSA 3072 PKCS#12 certificates (730-day validity) inside a `0700` temporary directory under `$XDG_RUNTIME_DIR` that is shredded on exit:
 
 ```bash
@@ -229,7 +231,7 @@ On execution, `deploy-release.sh <tag> [--check]` enforces:
 2. **Preflight checks**: runs `deploy/host/preflight.sh` to validate the Docker daemon, free disk space, available RAM, deploy lock, exec grant digests (when exposed by `ak`), `logind` lid-switch policy, idle daemons, and Wi-Fi power-save state. With `--check`, `deploy-release.sh` stops here and prints the planned deployment steps without modifying releases, state markers, or running containers.
 3. **Pre-deploy backup**. For a fresh database, start only PostgreSQL and wait for health with `--ops bootstrap`. Create and verify a `pre-deploy` dump and checksum before every migration. If the backup fails, deployment stops before migration.
 4. **Release worktree, migration, atomic switch, and unit setup**: checks out `<tag>` under `umask 022` into a detached git worktree at `~/srv/ariadnev-feed/releases/<tag>` (keeping bind-mounted scripts/configs readable by non-root container UIDs such as `postgres` while retaining `0700`/`0600` on `backups/`, `state/`, `deploy.log`, and generated secret overrides), builds the `api` and `ingestion` images locally, runs `--ops migrate` while recording the outcome in `~/srv/ariadnev-feed/state/migration-applied`, switches the `~/srv/ariadnev-feed/current` symlink atomically and updates `state/previous-tag` and `state/deployed-tag`, starts the production stack via `compose-up.sh`, waits for container health, installs/updates user systemd units via `install-units.sh`, and verifies public `/v1/health` only if `~/srv/ariadnev-feed/state/public-enabled` exists (rolling back automatically to `previous-tag` if a post-switch step fails).
-5. **Retention and audit log**: keeps the newest **3** release directories under `~/srv/ariadnev-feed/releases/` plus the release referenced by `state/previous-tag` (never pruning the active `current` target), and appends a single-line record to `~/srv/ariadnev-feed/state/deploy.log`.
+5. **Retention and audit log**: keeps the newest **3** release directories under `~/srv/ariadnev-feed/releases/` plus the release referenced by `state/previous-tag` (never pruning the active `current` target). Retention removes only feed release worktrees and their tagged images and leaves the shared Docker builder cache intact. The deploy appends a single-line record to `~/srv/ariadnev-feed/state/deploy.log`.
 
 ## Rollback
 
