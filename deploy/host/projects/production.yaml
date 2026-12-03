@@ -17,22 +17,30 @@ services:
 
 networks:
   edge:
+    driver_opts:
+      com.docker.network.bridge.name: af-prod-edge
     enable_ipv6: false
     ipam:
       config:
         - subnet: "172.30.250.0/24"
   data:
+    driver_opts:
+      com.docker.network.bridge.name: af-prod-data
     internal: true
     enable_ipv6: false
     ipam:
       config:
         - subnet: "172.30.251.0/24"
   egress:
+    driver_opts:
+      com.docker.network.bridge.name: af-prod-egress
     enable_ipv6: false
     ipam:
       config:
         - subnet: "172.30.252.0/24"
   ops:
+    driver_opts:
+      com.docker.network.bridge.name: af-prod-ops
     enable_ipv6: false
     ipam:
       config:

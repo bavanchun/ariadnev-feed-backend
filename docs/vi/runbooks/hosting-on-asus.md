@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-asus.md
-source_sha256: 4b1e9ec6ee64cfc85e2240c2d0a163be3fbbcb54756484bb1785ace807e9e3ca
+source_sha256: 94c8cbb8452b1c0dfdb9c94ecdf0f0a5c71158a88322c87fe4a81a42ce92d9f1
 ---
 
 # Vận hành backend trên máy ASUS
@@ -37,9 +37,17 @@ Tên Compose project và các mạng IPv4 cố định (tất cả nằm trong d
 | Cổng Grafana | `127.0.0.1:13000` | `127.0.0.1:13100` | Giao diện quan sát chỉ mở trên loopback (không mở cổng nào khác) |
 | Proxy tin cậy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (chỉ tin `cloudflared`) |
 
-Lưu lượng chỉ đi vào qua kết nối outbound của Cloudflare Tunnel trên `cloudflared` (`.10`) rồi chuyển tiếp qua mạng `edge` tới `api` (`.20:8080`). Không mở bất kỳ cổng inbound nào trên tường lửa máy chủ hay router; bên cạnh các quy tắc `ufw route deny`, một systemd unit bền vững trên máy (`ariadnev-container-tailnet-drop.service`) chèn các quy tắc `FORWARD 1` chặn `172.30.224.0/19` mở kết nối tới `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10` và `169.254.0.0/16` vì chuỗi `ts-forward` của Tailscale đứng trước `DOCKER-USER`, đồng thời vẫn giữ DNS máy chủ tại `172.17.0.1:53` hoạt động bình thường.
+Lưu lượng đi vào qua kết nối outbound của Cloudflare Tunnel trên `cloudflared` (`.10`) rồi đến `api` (`.20:8080`) trên bridge `edge` dùng chung. Grafana được công bố trên loopback của máy chủ. Tường lửa và router không cần mở thêm cổng inbound.
 
-Lần triển khai đầu tiên trên ASUS dùng PostgreSQL rỗng và tag đã duyệt có `deploy/host/`. Chỉ hoàn tác tới bản phát hành ASUS tương thích. Duyệt riêng các bước cấu hình vault `ak` trên ASUS, khởi động production, bật tunnel và cài systemd.
+## Tường lửa feed trên ASUS
+
+- Bản chụp cấu hình kernel cho thấy `DOCKER-USER` và `DOCKER-FORWARD` đứng trước `ts-forward` và các jump UFW trong `FORWARD`. Trong `INPUT`, `ts-input` đứng trước các jump UFW. Cả hai hook lọc dùng độ ưu tiên 0. `deploy/host/firewall.nft` tạo các hook riêng cho bảng `inet ariadnev_feed` ở độ ưu tiên -10, sau NAT đích và trước các bộ lọc này.
+- Các tệp ghi đè Compose dành riêng bốn bridge có tên cố định cho mỗi project. Tường lửa đối chiếu bridge nguồn với subnet IPv4 tương ứng. Luật chặn IPv6 được định tuyến hoặc gửi tới máy chủ và các cặp nguồn IPv4 sai trên những bridge đó. Lưu lượng IPv4 giữa các dịch vụ trên cùng bridge được phép đi qua. Luật chặn chuyển tiếp đến dải riêng, dải dành riêng hoặc đích qua DNAT. TCP 443 công khai đi qua uplink `wlp4s0` hoặc `enp2s0` của ASUS. TCP và UDP 7844 còn yêu cầu địa chỉ nguồn cố định của connector. Ngoại lệ vào máy chủ dành cho DNS trên `172.17.0.1:53` và gói trả lời Grafana thuộc kết nối đã thiết lập từ bridge ops. Lưu lượng đi vào qua các interface khác tiếp tục qua bộ lọc thông thường của máy chủ.
+- API, ingestion và connector vẫn dùng bộ phân giải tên dịch vụ của Docker và gửi truy vấn ngoài qua `172.17.0.1`. DNS của feed chỉ dùng UDP 53, giống các container khác trên máy. Luật UFW hiện tại đã cho phép lưu lượng này. Kiểm chứng DNS qua UDP trong rehearsal trước khi chạy production. Kiểm tra lại resolver, uplink, tên bridge và subnet khi mạng máy chủ thay đổi.
+- Sau khi được duyệt và cả hai project feed đã dừng, chạy `sudo bash deploy/host/install-firewall.sh` từ bản checkout đã được duyệt. Script kiểm tra tệp luật, cài `/etc/ariadnev-feed-firewall.nft` và `ariadnev-feed-firewall.service` do root sở hữu, rồi khởi động và bật unit tường lửa. Kiểm tra `sudo nft list table inet ariadnev_feed` trước khi chạy một trong hai project. Unit tường lửa được xếp trước Docker khi cả hai cùng khởi động. User unit và script trên máy kiểm tra trạng thái system unit tường lửa trước khi khởi động feed. Nếu unit tường lửa lỗi khi máy khởi động, Docker vẫn có thể tự khởi động lại container feed trước khi có luật cách ly, và `host-audit.sh` sẽ ghi cảnh báo unit chưa active vào bản tóm tắt rồi thoát với mã lỗi. Kiểm chứng khôi phục feed trong buổi diễn tập reboot.
+- Để hoàn tác, giữ tunnel ở chế độ riêng tư, dừng cả hai project và ngăn tự động hóa feed khởi động lại chúng. Chạy `sudo bash deploy/host/rollback-firewall.sh`. Script từ chối nếu một trong hai project còn container đang chạy, rồi tắt unit và chỉ xóa bảng feed cùng hai tệp đã cài. Chạy lại các kiểm tra baseline của Capstone và CI sau khi hoàn tác.
+
+Lần triển khai đầu tiên trên ASUS dùng PostgreSQL rỗng và tag đã duyệt có `deploy/host/`. Chỉ triển khai hoặc hoàn tác tới bản phát hành ASUS có bước kiểm tra tường lửa khi khởi động. Duyệt riêng các bước cấu hình vault `ak` trên ASUS, khởi động production, bật tunnel và cài systemd.
 
 ## Quy tắc an toàn
 
@@ -158,7 +166,8 @@ bash deploy/host/rehearsal-teardown.sh
 
 ```bash
 docker compose -p ariadnev-feed-rehearsal stop
-docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
+systemctl is-active --quiet ariadnev-feed-firewall.service &&
+  docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
 ```
 
 ## Sao lưu và khôi phục

@@ -32,9 +32,17 @@ Fixed Compose project names and IPv4 networks (all allocated inside `172.30.224.
 | Grafana port | `127.0.0.1:13000` | `127.0.0.1:13100` | Loopback-only observability UI (no other published ports) |
 | Trusted proxy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (`cloudflared` only) |
 
-Traffic enters exclusively through the outbound Cloudflare Tunnel on `cloudflared` (`.10`) and forwards over the `edge` network to `api` (`.20:8080`). No inbound ports are opened on the host firewall or router; alongside `ufw route deny` rules, a persistent host unit (`ariadnev-container-tailnet-drop.service`) inserts `FORWARD 1` drops for `172.30.224.0/19` toward `192.168.0.0/16`, `10.0.0.0/8`, `100.64.0.0/10`, and `169.254.0.0/16` because Tailscale's `ts-forward` chain precedes `DOCKER-USER`, while keeping host DNS on `172.17.0.1:53` reachable.
+Traffic enters through the outbound Cloudflare Tunnel on `cloudflared` (`.10`) and reaches `api` (`.20:8080`) on the shared `edge` bridge. Grafana is published on host loopback. The host firewall and router need no new inbound ports.
 
-The first ASUS deployment uses empty PostgreSQL and a reviewed tag that contains `deploy/host/`. Roll back only to a compatible ASUS release. Obtain separate approvals for provisioning the ASUS `ak` vault, starting production, enabling the tunnel and installing user units.
+## ASUS feed firewall
+
+- The kernel snapshot showed Docker's `DOCKER-USER` and `DOCKER-FORWARD` before `ts-forward` and the UFW jumps in `FORWARD`. In `INPUT`, `ts-input` runs before the UFW jumps. Both filter hooks use priority 0. `deploy/host/firewall.nft` runs its own `inet ariadnev_feed` hooks at priority -10, after destination NAT and ahead of those filters.
+- The Compose overrides reserve four named bridges per project. The policy matches each ingress bridge with its IPv4 subnet. It drops routed or host-bound IPv6 and invalid IPv4 source pairs on those bridges. Same-bridge IPv4 service traffic can pass. Forwarding to private, reserved or DNAT destinations is denied. Public TCP 443 uses the ASUS uplinks `wlp4s0` and `enp2s0`; TCP and UDP 7844 also require the connector's fixed source address. The host input exceptions cover DNS on `172.17.0.1:53` and established Grafana replies from the ops bridge. Traffic arriving elsewhere continues to the host's normal filters.
+- The API, ingestion and connector keep Docker's service-name resolver and point its external lookups at `172.17.0.1`. Feed DNS uses UDP 53 only, as do the other containers on this host. The existing UFW rule already permits this traffic. Verify UDP DNS in rehearsal before production. Recheck the resolver, uplink, bridge names and subnets if the host network changes.
+- After approval, with both feed projects quiesced, run `sudo bash deploy/host/install-firewall.sh` from the reviewed checkout. The script checks the rule file, installs the root-owned `/etc/ariadnev-feed-firewall.nft` and `ariadnev-feed-firewall.service`, then starts and enables that firewall unit. Check `sudo nft list table inet ariadnev_feed` before starting either project. The firewall unit is ordered before Docker when they start together. Feed startup checks the system firewall unit from the user units and host scripts. If the firewall unit fails at boot, Docker can still restart feed containers before isolation is in place, and `host-audit.sh` flags the inactive unit in its summary and exits with an error. Verify recovery during the reboot rehearsal.
+- To roll back, keep the tunnel private, quiesce both projects and prevent feed automation from restarting them. Run `sudo bash deploy/host/rollback-firewall.sh`. It refuses while either project has running containers, then disables its unit and removes only the feed table and its two installed files. Repeat the Capstone and CI baseline checks after rollback.
+
+The first ASUS deployment uses empty PostgreSQL and a reviewed tag that contains `deploy/host/`. Deploy or roll back only to an ASUS release with the firewall startup guard. Obtain separate approvals for provisioning the ASUS `ak` vault, starting production, enabling the tunnel and installing user units.
 
 ## Safety rules
 
@@ -153,7 +161,8 @@ To pause and resume existing rehearsal containers without recreating secrets or 
 
 ```bash
 docker compose -p ariadnev-feed-rehearsal stop
-docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
+systemctl is-active --quiet ariadnev-feed-firewall.service &&
+  docker compose -p ariadnev-feed-rehearsal start postgres rabbitmq valkey otel-lgtm ingestion api
 ```
 
 ## Backups and restore

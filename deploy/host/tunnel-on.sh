@@ -42,6 +42,7 @@ main() {
     exit 1
   fi
 
+  require_feed_firewall
   if ! ref_exists ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN; then
     printf 'Cannot enable tunnel: ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN secret ref is missing.\n' >&2
     exit 1

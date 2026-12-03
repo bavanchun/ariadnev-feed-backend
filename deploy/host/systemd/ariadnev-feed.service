@@ -5,6 +5,7 @@ Description=AriadnevFeed private backend stack
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=%h/srv/ariadnev-feed/current/deploy/host/wait-docker.sh 180
+ExecStartPre=/usr/bin/systemctl is-active --quiet ariadnev-feed-firewall.service
 ExecStart=/usr/bin/docker compose -p ariadnev-feed start postgres rabbitmq valkey otel-lgtm api ingestion
 ExecStartPost=%h/srv/ariadnev-feed/current/deploy/host/wait-healthy.sh --private-only ariadnev-feed 240
 ExecStop=/usr/bin/docker compose -p ariadnev-feed stop

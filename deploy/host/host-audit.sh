@@ -307,6 +307,13 @@ main() {
 
   add_line "audited_at_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+  if systemctl is-active --quiet ariadnev-feed-firewall.service; then
+    add_line "feed_firewall: ok (ariadnev-feed-firewall.service is active)"
+  else
+    add_line "feed_firewall: FAIL (ariadnev-feed-firewall.service is not active)"
+    AUDIT_FAILED=1
+  fi
+
   audit_os_updates
   audit_security_advisories
   audit_vault_certs "$backend"

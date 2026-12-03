@@ -76,6 +76,17 @@ require_release_context() {
   return 0
 }
 
+require_feed_firewall() {
+  case "${1:-ariadnev-feed}" in
+    ariadnev-feed|ariadnev-feed-rehearsal)
+      if ! systemctl is-active --quiet ariadnev-feed-firewall.service; then
+        printf 'AriadnevFeed startup requires an active ariadnev-feed-firewall.service.\n' >&2
+        return 1
+      fi
+      ;;
+  esac
+}
+
 ref_exists() {
   local ref="${1:-}"
   local backend="${2:-${AK_SECRETS_BACKEND:-}}"

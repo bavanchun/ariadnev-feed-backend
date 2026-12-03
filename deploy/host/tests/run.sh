@@ -126,6 +126,8 @@ expected_grafana_port = {
     "production": 13000,
     "rehearsal": 13100,
 }
+firewall = open(os.path.join(hp_dir, "firewall.nft"), encoding="utf-8").read()
+network_bindings = {}
 
 for proj in ("production", "rehearsal"):
     proj_compose = os.path.join(hp_dir, "projects", f"{proj}.yaml")
@@ -158,6 +160,10 @@ for proj in ("production", "rehearsal"):
         raise AssertionError(f"No services resolved for {proj}")
 
     for svc_name, svc in services.items():
+        expected_restart = "no" if svc_name == "migrate" else "unless-stopped"
+        assert svc.get("restart") == expected_restart, f"[{proj}] {svc_name} must use restart: {expected_restart}"
+        if svc_name in {"api", "ingestion", "cloudflared"}:
+            assert svc.get("dns") == ["172.17.0.1"], f"[{proj}] {svc_name} resolver must match the firewall"
         image = svc.get("image") or ""
         if not digest_re.search(image):
             raise AssertionError(f"[{proj}] Service {svc_name} image {image!r} lacks @sha256:<64-hex> digest")
@@ -186,27 +192,41 @@ for proj in ("production", "rehearsal"):
 
     networks = cfg.get("networks") or {}
     for net_name, net_def in networks.items():
-        if net_def.get("enable_ipv6") is True:
+        if net_def.get("enable_ipv6", False) is not False:
             raise AssertionError(f"[{proj}] Network {net_name} must disable IPv6")
+        bridge = (net_def.get("driver_opts") or {}).get("com.docker.network.bridge.name")
+        assert bridge and len(bridge) <= 15, f"[{proj}] Invalid bridge name for {net_name}"
+        assert bridge not in network_bindings, f"[{proj}] Duplicate bridge name {bridge}"
         ipam_cfgs = (net_def.get("ipam") or {}).get("config") or []
-        if not ipam_cfgs:
-            raise AssertionError(f"[{proj}] Network {net_name} missing IPAM subnet")
+        assert len(ipam_cfgs) == 1, f"[{proj}] Network {net_name} must have one IPAM subnet"
         for ipam in ipam_cfgs:
             subnet = ipaddress.ip_network(ipam["subnet"], strict=True)
             if not isinstance(subnet, ipaddress.IPv4Network) or not subnet.subnet_of(allowed_subnet_pool):
                 raise AssertionError(f"[{proj}] Network {net_name} subnet {subnet} outside {allowed_subnet_pool}")
+            network_bindings[bridge] = str(subnet)
 
     cf_ip = (((services.get("cloudflared") or {}).get("networks") or {}).get("edge") or {}).get("ipv4_address")
     if not cf_ip:
         raise AssertionError(f"[{proj}] cloudflared missing fixed edge ipv4_address")
+    edge_bridge = networks["edge"]["driver_opts"]["com.docker.network.bridge.name"]
+    for protocol in ("tcp", "udp"):
+        assert f'oifname @public_uplinks iifname "{edge_bridge}" ip saddr {cf_ip} {protocol} dport 7844' in firewall
     api_env = (services.get("api") or {}).get("environment") or {}
     trusted_proxy = api_env.get("Hosting__TrustedProxyNetworks__0")
     if trusted_proxy != f"{cf_ip}/32":
         raise AssertionError(f"[{proj}] TrustedProxyNetworks__0={trusted_proxy!r} != {cf_ip}/32")
 
-print("Static compose validation passed for production and rehearsal.")
+firewall_bridges = re.search(r"set feed_bridges \{(.*?)\n    \}", firewall, re.S)[1]
+assert set(re.findall(r'"([^"]+)"', firewall_bridges)) == set(network_bindings)
+firewall_sources = re.search(r"set feed_sources \{(.*?)\n    \}", firewall, re.S)[1]
+assert dict(re.findall(r'"([^"]+)" \. ([\d.]+/24)', firewall_sources)) == network_bindings
+assert len(network_bindings) == len(set(network_bindings.values())) == 8
+for bridge, subnet in network_bindings.items():
+    assert f'iifname "{bridge}" oifname "{bridge}" ip daddr {subnet} accept' in firewall
+
+print("Static compose and firewall topology validation passed for production and rehearsal.")
 PY
-  pass "compose config, digests, ports, memory/logs, subnets, trusted proxy"
+  pass "compose config, digests, ports, memory/logs, firewall topology, trusted proxy"
 
   local opt_tmp opt_override
   opt_tmp="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-opt-test.XXXXXX")"
@@ -829,6 +849,9 @@ SH
 set -euo pipefail
 state_dir="${STUB_STATE:?STUB_STATE must be set}"
 case "$*" in
+  "is-active --quiet ariadnev-feed-firewall.service")
+    exit 0
+    ;;
   *"link"*"ariadnev-feed.service"*)
     : > "${state_dir}/feed-unit-linked"
     ;;
@@ -1394,6 +1417,12 @@ HandleLidSwitchExternalPower=ignore
 EOF
 SH
 
+  cat > "${audit_stub_bin}/systemctl" <<'SH'
+#!/usr/bin/env bash
+[[ "$*" == "is-active --quiet ariadnev-feed-firewall.service" ]] || exit 99
+[[ "${STUB_FIREWALL_STATE:-active}" == "active" ]]
+SH
+
   cat > "${audit_stub_bin}/pgrep" <<'SH'
 #!/usr/bin/env bash
 exit 1
@@ -1410,6 +1439,7 @@ SH
     "${audit_stub_bin}/arch-audit" \
     "${audit_stub_bin}/ak" \
     "${audit_stub_bin}/systemd-analyze" \
+    "${audit_stub_bin}/systemctl" \
     "${audit_stub_bin}/pgrep" \
     "${audit_stub_bin}/iw"
 
@@ -1434,7 +1464,7 @@ SH
   mkdir -p "$audit_srv_120"
   local audit_120_out=""
   audit_120_out="$(ARIADNEV_SRV_ROOT="$audit_srv_120" PATH="${audit_stub_bin}:${PATH}" \
-    STUB_CERT_DAYS=120 ARIADNEV_WIFI_IFACE=wlp4s0 \
+    STUB_CERT_DAYS=120 STUB_FIREWALL_STATE=active ARIADNEV_WIFI_IFACE=wlp4s0 \
     bash "${HOST_DIR}/host-audit.sh" 2>&1)" \
     || fail "host-audit.sh failed when certificates expire in 120 days: ${audit_120_out}"
   local audit_120_file="${audit_srv_120}/state/host-audit.txt"
@@ -1442,7 +1472,21 @@ SH
   [[ "$(stat -c '%a' "$audit_120_file")" == "600" ]] \
     || fail "Expected mode 0600 on ${audit_120_file}, got $(stat -c '%a' "$audit_120_file")"
   grep -Fq "overall_status: ok" "$audit_120_file" || fail "host-audit.txt missing overall_status: ok"
+  grep -Fxq "feed_firewall: ok (ariadnev-feed-firewall.service is active)" "$audit_120_file" \
+    || fail "host-audit.txt missing the active firewall result"
   pass "host-audit.sh passes on 120-day certificates with overall_status: ok"
+
+  local audit_srv_firewall="${STATIC_AUDIT_TMP}/srv-firewall"
+  local audit_firewall_rc=0
+  ARIADNEV_SRV_ROOT="$audit_srv_firewall" PATH="${audit_stub_bin}:${PATH}" \
+    STUB_CERT_DAYS=120 STUB_FIREWALL_STATE=inactive ARIADNEV_WIFI_IFACE=wlp4s0 \
+    bash "${HOST_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_firewall_rc=$?
+  [[ "$audit_firewall_rc" -eq 1 ]] || fail "host-audit.sh did not fail on an inactive firewall"
+  local audit_firewall_file="${audit_srv_firewall}/state/host-audit.txt"
+  grep -Fxq "feed_firewall: FAIL (ariadnev-feed-firewall.service is not active)" "$audit_firewall_file" \
+    || fail "host-audit.txt missing the inactive firewall alert"
+  grep -Fxq "overall_status: failed" "$audit_firewall_file" || fail "host-audit.txt missing overall_status: failed"
+  pass "host-audit.sh fails and records an alert when the firewall is inactive"
 
   local audit_srv_vuln="${STATIC_AUDIT_TMP}/srv-vuln"
   mkdir -p "$audit_srv_vuln"
@@ -1461,6 +1505,77 @@ SH
     bash "${HOST_DIR}/host-audit.sh" >/dev/null 2>&1 || audit_sleep_rc=$?
   [[ "$audit_sleep_rc" -ne 0 ]] || fail "host-audit.sh exited 0 despite HandleLidSwitch=suspend drift"
   pass "host-audit.sh fails on HandleLidSwitch=suspend sleep drift"
+}
+
+run_static_firewall_checks() {
+  local rules="${HOST_DIR}/firewall.nft"
+  local unit="${HOST_DIR}/systemd/ariadnev-feed-firewall.service"
+  local unit_dir="${HOST_DIR}/systemd"
+  python3 - "$rules" "$unit" "$unit_dir" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+rules, unit = (Path(path).read_text() for path in sys.argv[1:3])
+unit_dir = Path(sys.argv[3])
+assert re.findall(r"^(?:destroy )?table .*", rules, re.M) == [
+    "destroy table inet ariadnev_feed", "table inet ariadnev_feed {",
+]
+assert "flush ruleset" not in rules
+for hook in ("input", "forward"):
+    body = re.search(rf"chain {hook} \{{(.*?)\n    \}}", rules, re.S)[1]
+    statements = [line.strip() for line in body.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    assert statements == [
+        f"type filter hook {hook} priority -10; policy accept;",
+        f"iifname . ip saddr @feed_sources jump feed_{hook}",
+        "iifname @feed_bridges counter drop",
+    ]
+assert "ip daddr 172.17.0.1 udp dport 53 counter accept" in rules
+assert "tcp dport 53 " not in rules
+uplinks = re.search(r"set public_uplinks \{(.*?)\n    \}", rules, re.S)[1]
+assert set(re.findall(r'"([^"]+)"', uplinks)) == {"wlp4s0", "enp2s0"}
+forward = rules.split("chain feed_forward {", 1)[1]
+assert forward.index("ct status dnat counter drop") < forward.index("oifname @public_uplinks")
+assert forward.index("ip daddr @non_public_ipv4 counter drop") < forward.index("oifname @public_uplinks")
+assert all(
+    line.strip().startswith("oifname @public_uplinks ")
+    for line in forward.splitlines() if "dport" in line and "accept" in line
+)
+assert "Before=docker.service docker.socket shutdown.target" in unit
+assert "ExecStart=/usr/bin/nft -f /etc/ariadnev-feed-firewall.nft" in unit
+assert "ExecStop=" not in unit
+for name in ("ariadnev-feed.service", "ariadnev-feed-tunnel.service"):
+    service = (unit_dir / name).read_text()
+    assert service.index("ExecStartPre=/usr/bin/systemctl is-active --quiet ariadnev-feed-firewall.service") < service.index("ExecStart=")
+PY
+  pass "firewall hooks only filter traffic from reserved feed bridges"
+
+  local stub_state="${STATIC_GUARD_TMP}/firewall-active"
+  cat > "${STATIC_GUARD_TMP}/systemctl" <<'SH'
+#!/usr/bin/env bash
+[[ "$*" == "is-active --quiet ariadnev-feed-firewall.service" ]] || exit 99
+[[ -e "${STATIC_FIREWALL_STATE:?}" ]]
+SH
+  chmod 0700 "${STATIC_GUARD_TMP}/systemctl"
+
+  local -x STATIC_FIREWALL_STATE="$stub_state"
+  local error project
+  for project in production rehearsal; do
+    if error="$(ARIADNEV_DEPLOY_CONTEXT=release bash "${HOST_DIR}/compose-up.sh" --project "$project" v0.3.0 2>&1)"; then
+      fail "compose-up.sh started $project with the firewall inactive"
+    fi
+    [[ "$error" == *"requires an active ariadnev-feed-firewall.service"* ]] \
+      || fail "compose-up.sh rejected $project for the wrong reason"
+  done
+  if error="$(bash "${HOST_DIR}/deploy-release.sh" v0.3.0 2>&1)"; then
+    fail "deploy-release.sh started with the firewall inactive"
+  fi
+  [[ "$error" == *"requires an active ariadnev-feed-firewall.service"* ]] \
+    || fail "deploy-release.sh refused for the wrong reason"
+  : > "$stub_state"
+  require_feed_firewall || fail "active firewall was rejected"
+  unlink "${STATIC_GUARD_TMP}/systemctl"
+  pass "feed startup refuses an inactive firewall"
 }
 
 run_static_tests() {
@@ -1503,6 +1618,7 @@ SH
 
   run_static_safety_checks
   run_static_compose_checks
+  run_static_firewall_checks
   run_static_backup_checks
   run_static_release_checks
   run_static_audit_and_signin_checks

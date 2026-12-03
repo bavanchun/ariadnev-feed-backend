@@ -269,6 +269,7 @@ main() {
   if [[ "$project" == "production" ]]; then
     require_release_context
   fi
+  require_feed_firewall "$proj_name"
 
   local base_compose="${SCRIPT_DIR}/compose.yaml"
   local project_compose="${SCRIPT_DIR}/projects/${project}.yaml"
