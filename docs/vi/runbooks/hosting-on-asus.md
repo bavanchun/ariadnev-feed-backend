@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-asus.md
-source_sha256: 94c8cbb8452b1c0dfdb9c94ecdf0f0a5c71158a88322c87fe4a81a42ce92d9f1
+source_sha256: 8564fd2a15e5454b2af99afe7e6a89422d7ae5c8852975aa8f07fae21138435e
 ---
 
 # Vận hành backend trên máy ASUS
@@ -78,6 +78,8 @@ Các tham chiếu phát triển cục bộ của AppHost (`ARIADNEV_WEB_CLIENT_S
 Compose gắn các bí mật từ biến môi trường `DEPLOY_<suffix>` thành tệp dưới `/run/secrets/`. Vì Docker Compose 5.6.1 từ chối bí mật nguồn `environment:` khi đặt `read_only: true`, các dịch vụ nhận bí mật đặt `read_only: false` nhưng vẫn giữ `no-new-privileges:true` (trong đó `api`, `ingestion`, `migrate`, `valkey` và `cloudflared` giữ thêm `cap_drop: [ALL]`, `tmpfs: [/tmp]` và UID không phải root, còn `postgres` và `rabbitmq` hạ quyền bên trong entrypoint). Hai host .NET nạp `/run/secrets/` qua `SecretsDirectory=/run/secrets`, còn entrypoint của `rabbitmq` ghi `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) từ `/run/secrets/`.
 
 ### Cấp phát ban đầu
+
+Cấp phát bí mật, khởi động Compose có người vận hành và kiểm tra đăng nhập yêu cầu `XDG_RUNTIME_DIR` thuộc sở hữu người chạy, có quyền `0700` và nằm trên tmpfs. Các script tạo thư mục tạm riêng tại đó và dọn khi thoát bình thường hoặc nhận tín hiệu ngắt hay kết thúc.
 
 Chạy `deploy/host/provision-secrets.sh` để sinh các mật khẩu còn thiếu (`openssl rand`), dựng chuỗi kết nối trong bộ nhớ và tạo các chứng chỉ PKCS#12 RSA 3072 (hạn 730 ngày) trong thư mục tạm quyền `0700` dưới `$XDG_RUNTIME_DIR` được hủy bằng `shred` khi thoát:
 
@@ -234,7 +236,7 @@ Khi thực thi, `deploy-release.sh <tag> [--check]` bảo đảm các bước sa
 2. **Kiểm tra điều kiện tiên quyết (preflight)**: chạy `deploy/host/preflight.sh` để xác thực Docker daemon, dung lượng đĩa trống, RAM khả dụng, khóa deploy, băm thực thi đã cấp quyền (khi `ak` cung cấp), cấu hình nắp máy `logind`, các tiến trình tự ngủ (idle daemon) và trạng thái tiết kiệm pin Wi-Fi. Khi truyền `--check`, `deploy-release.sh` dừng tại đây và in kế hoạch triển khai mà không làm thay đổi thư mục phát hành, tệp trạng thái hay các container đang chạy.
 3. **Sao lưu trước triển khai**. Với cơ sở dữ liệu mới, chỉ khởi tạo và chờ PostgreSQL khỏe qua `--ops bootstrap`. Tạo và kiểm chứng bản dump `pre-deploy` cùng checksum trước mọi migration. Triển khai dừng nếu bước sao lưu thất bại.
 4. **Worktree phát hành, migration, chuyển đổi nguyên tử và thiết lập unit**: checkout `<tag>` dưới `umask 022` vào một detached git worktree tại `~/srv/ariadnev-feed/releases/<tag>` (giữ các script và tệp cấu hình mount từ host đọc được bởi UID container không phải root như `postgres`, đồng thời duy trì quyền `0700`/`0600` cho `backups/`, `state/`, `deploy.log` và các tệp ghi đè bí mật), build cục bộ các image `api` và `ingestion`, chạy `--ops migrate` đồng thời ghi kết quả vào `~/srv/ariadnev-feed/state/migration-applied`, chuyển đổi nguyên tử symlink `~/srv/ariadnev-feed/current` rồi cập nhật `state/previous-tag` và `state/deployed-tag`, khởi chạy stack production qua `compose-up.sh`, đợi container khỏe mạnh, cài đặt/cập nhật systemd user unit qua `install-units.sh` và kiểm tra `/v1/health` công khai chỉ khi `~/srv/ariadnev-feed/state/public-enabled` tồn tại (tự động rollback về `previous-tag` nếu bước sau chuyển đổi thất bại).
-5. **Lưu giữ và nhật ký kiểm toán**: giữ lại **3** thư mục phát hành mới nhất dưới `~/srv/ariadnev-feed/releases/` cộng thêm bản phát hành được tham chiếu bởi `state/previous-tag` (không bao giờ xóa đích của `current` đang chạy), và ghi nối thêm một dòng duy nhất vào `~/srv/ariadnev-feed/state/deploy.log`.
+5. **Lưu giữ và nhật ký kiểm toán**: giữ lại **3** thư mục phát hành mới nhất dưới `~/srv/ariadnev-feed/releases/` cộng thêm bản phát hành được tham chiếu bởi `state/previous-tag` (không bao giờ xóa đích của `current` đang chạy), và ghi nối thêm một dòng duy nhất vào `~/srv/ariadnev-feed/state/deploy.log`. Việc lưu giữ chỉ xóa worktree phát hành và image có tag của feed, đồng thời giữ nguyên bộ nhớ đệm Docker builder dùng chung.
 
 ## Rollback
 

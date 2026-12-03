@@ -8,6 +8,7 @@ HOST_DIR="$(cd "${TESTS_DIR}/.." && pwd -P)"
 source "${HOST_DIR}/lib.sh"
 
 STATIC_GUARD_TMP=""
+STATIC_SECRET_TMP=""
 STATIC_TMP=""
 STATIC_RELEASE_TMP=""
 STATIC_AUDIT_TMP=""
@@ -40,6 +41,9 @@ cleanup() {
   fi
   if [[ -n "$STATIC_GUARD_TMP" && -d "$STATIC_GUARD_TMP" ]]; then
     rm -rf "$STATIC_GUARD_TMP"
+  fi
+  if [[ -n "$STATIC_SECRET_TMP" && -d "$STATIC_SECRET_TMP" ]]; then
+    rm -rf "$STATIC_SECRET_TMP"
   fi
   if [[ -n "$STATIC_TMP" && -d "$STATIC_TMP" ]]; then
     rm -rf "$STATIC_TMP"
@@ -300,12 +304,13 @@ run_static_safety_checks() {
   fi
   pass "lib.sh safety refusals and release context guard"
 
-  local w_d p_vr p_vp p_sp pattern
+  local w_d p_vr p_vp p_sp p_bp pattern
   w_d="d""own"
   p_vr="volume[[:space:]]+rm"
   p_vp="volume[[:space:]]+prune"
   p_sp="system[[:space:]]+prune"
-  pattern="(^|[^a-zA-Z0-9_])${w_d}([^a-zA-Z0-9_]|$)|${p_vr}|${p_vp}|${p_sp}"
+  p_bp="builder[[:space:]]+prune"
+  pattern="(^|[^a-zA-Z0-9_])${w_d}([^a-zA-Z0-9_]|$)|${p_vr}|${p_vp}|${p_sp}|${p_bp}"
 
   local script_file
   while IFS= read -r script_file; do
@@ -564,8 +569,8 @@ run_static_release_checks() {
   local stub_bin="${STATIC_RELEASE_TMP}/stub-bin"
   local stub_state="${STATIC_RELEASE_TMP}/stub-state"
   mkdir -p "$srv_root" "$origin_repo" "$work_seed" "$stub_bin" "$stub_state" "${stub_state}/images"
-  mkdir -p "${stub_home}/.config/systemd/user" "${stub_home}/.local/share" "${stub_home}/runtime"
-  chmod 0700 "$srv_root" "$stub_home" "${stub_home}/runtime" "$stub_state"
+  mkdir -p "${stub_home}/.config/systemd/user" "${stub_home}/.local/share"
+  chmod 0700 "$srv_root" "$stub_home" "$stub_state"
 
   local secret_sentinel="stub-test-ref-value-placeholder"
   local refs_file="${HOST_DIR}/secret-refs.txt"
@@ -981,7 +986,6 @@ SH
     "ARIADNEV_PREFLIGHT_MIN_DISK_GIB=1"
     "ARIADNEV_MEMINFO_FILE=${STATIC_RELEASE_TMP}/meminfo"
     "HOME=${stub_home}"
-    "XDG_RUNTIME_DIR=${stub_home}/runtime"
     "XDG_CONFIG_HOME=${stub_home}/.config"
     "XDG_DATA_HOME=${stub_home}/.local/share"
     "AK_SHIM_STORE_DIR=${STATIC_RELEASE_TMP}/store"
@@ -1578,6 +1582,25 @@ SH
   pass "feed startup refuses an inactive firewall"
 }
 
+run_static_secret_runtime_checks() {
+  local output directory
+  if output="$(env -u XDG_RUNTIME_DIR bash "$HOST_DIR/provision-secrets.sh" \
+    --prefix ARIADNEV_TEST_ --environment development 2>&1)"; then
+    fail "Secret handling accepted a missing XDG_RUNTIME_DIR"
+  fi
+  grep -Fq 'on tmpfs' <<< "$output" || fail "Missing tmpfs diagnostic"
+  if output="$(XDG_RUNTIME_DIR=/proc secret_runtime_dir test 2>&1)"; then
+    fail "Secret handling accepted a non-tmpfs mount"
+  fi
+  grep -Fq 'on tmpfs' <<< "$output" || fail "Missing non-tmpfs diagnostic"
+
+  directory="$(secret_runtime_dir test)"
+  [[ "$directory" == "$XDG_RUNTIME_DIR/"* && "$(stat -c %a "$directory")" == 700 ]] ||
+    fail "Secret directory was not created under XDG_RUNTIME_DIR with mode 0700"
+  rmdir "$directory"
+  pass "Secret handling fails closed without a private tmpfs runtime directory"
+}
+
 run_static_tests() {
   local -x BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
   unset BASH_ENV DOCKER_CONTEXT PYTHONHOME PYTHONPATH
@@ -1588,7 +1611,8 @@ run_static_tests() {
   STATIC_DOCKER_CLI="$(type -P docker)" || fail "Docker CLI is required for static Compose validation"
 
   STATIC_GUARD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ariadnev-static-guard.XXXXXX")"
-  local -x XDG_RUNTIME_DIR="$STATIC_GUARD_TMP"
+  STATIC_SECRET_TMP="$(mktemp -d /dev/shm/ariadnev-static-secrets.XXXXXX)"
+  local -x XDG_RUNTIME_DIR="$STATIC_SECRET_TMP"
   # A client that bypasses the PATH guard must have no daemon to connect to.
   local -x DOCKER_HOST="unix://${STATIC_GUARD_TMP}/no-daemon.sock"
   cat > "${STATIC_GUARD_TMP}/docker" <<'SH'
@@ -1617,6 +1641,7 @@ SH
   PATH="${STATIC_GUARD_TMP}:${PATH}"
 
   run_static_safety_checks
+  run_static_secret_runtime_checks
   run_static_compose_checks
   run_static_firewall_checks
   run_static_backup_checks

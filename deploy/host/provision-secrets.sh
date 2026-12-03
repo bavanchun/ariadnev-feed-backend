@@ -15,11 +15,12 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 ensure_work_dir() {
   if [[ -z "$WORK_DIR" ]]; then
-    WORK_DIR="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ariadnev-certs.XXXXXX")"
-    chmod 0700 "$WORK_DIR"
+    WORK_DIR="$(secret_runtime_dir ariadnev-certs)"
   fi
 }
 
@@ -72,16 +73,11 @@ provision_password_if_missing() {
     return 0
   fi
 
-  ensure_work_dir
-  local pw_file
-  pw_file="$(mktemp "$WORK_DIR/pw.XXXXXX")"
-  gen_password > "$pw_file"
-  tr -d '\n' < "$pw_file" | store_secret_stdin "$ref" "$environment" "$backend" "$description" "false" ""
-  if [[ -n "$out_file" ]]; then
-    cp "$pw_file" "$out_file"
-    chmod 0600 "$out_file"
+  if [[ -z "$out_file" ]]; then
+    gen_password | tr -d '\n' | store_secret_stdin "$ref" "$environment" "$backend" "$description" "false" ""
+  else
+    gen_password | tee "$out_file" | tr -d '\n' | store_secret_stdin "$ref" "$environment" "$backend" "$description" "false" ""
   fi
-  shred -u "$pw_file" 2>/dev/null || rm -f "$pw_file"
 }
 
 cert_meta() {
