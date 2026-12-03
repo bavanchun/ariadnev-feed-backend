@@ -569,8 +569,8 @@ run_static_release_checks() {
   local stub_bin="${STATIC_RELEASE_TMP}/stub-bin"
   local stub_state="${STATIC_RELEASE_TMP}/stub-state"
   mkdir -p "$srv_root" "$origin_repo" "$work_seed" "$stub_bin" "$stub_state" "${stub_state}/images"
-  mkdir -p "${stub_home}/.config/systemd/user" "${stub_home}/.local/share" "${stub_home}/runtime"
-  chmod 0700 "$srv_root" "$stub_home" "${stub_home}/runtime" "$stub_state"
+  mkdir -p "${stub_home}/.config/systemd/user" "${stub_home}/.local/share"
+  chmod 0700 "$srv_root" "$stub_home" "$stub_state"
 
   local secret_sentinel="stub-test-ref-value-placeholder"
   local refs_file="${HOST_DIR}/secret-refs.txt"
@@ -986,7 +986,6 @@ SH
     "ARIADNEV_PREFLIGHT_MIN_DISK_GIB=1"
     "ARIADNEV_MEMINFO_FILE=${STATIC_RELEASE_TMP}/meminfo"
     "HOME=${stub_home}"
-    "XDG_RUNTIME_DIR=${stub_home}/runtime"
     "XDG_CONFIG_HOME=${stub_home}/.config"
     "XDG_DATA_HOME=${stub_home}/.local/share"
     "AK_SHIM_STORE_DIR=${STATIC_RELEASE_TMP}/store"
