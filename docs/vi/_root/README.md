@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 7a4356b227527cbfbbac1eed8d38546244b74abb2509b8281a2a6168f058ed32
+source_sha256: fab158694e20e9460daad97ed0dfaf104dcaeea794529777db9ccb71159ef301
 ---
 
 # Backend AriadnevFeed
@@ -102,7 +102,7 @@ bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`. Cài `dotnet-ef` `10.0.15` một lần vào `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) để `tools/check-migrations.sh` kiểm tra mọi `DbContext` của các module. Khi thêm migration cho một module, truyền rõ context tương ứng: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
+Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`. Cài `dotnet-ef` `10.0.16` một lần vào `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.16 --tool-path .local/ef`) để `tools/check-migrations.sh` kiểm tra mọi `DbContext` của các module. Khi thêm migration cho một module, truyền rõ context tương ứng: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
 
 ## Nhắn tin
 
@@ -244,7 +244,7 @@ Phiên bản NuGet nằm trong [Directory.Packages.props](../../../Directory.Pac
 |---|---|---|
 | .NET SDK | 10.0.404, ghim trong global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
-| dotnet-ef | 10.0.15 | MIT |
+| dotnet-ef | 10.0.16 | MIT |
 | PostgreSQL kèm pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |
 | Valkey | 9.2.0 | BSD-3-Clause |
 | RabbitMQ management | 4.3.7 | MPL-2.0 |

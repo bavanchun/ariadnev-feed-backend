@@ -97,7 +97,7 @@ bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`. Install `dotnet-ef` `10.0.15` once into `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) so `tools/check-migrations.sh` verifies every module `DbContext`. When adding a migration for a module, pass its context explicitly: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
+Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`. Install `dotnet-ef` `10.0.16` once into `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.16 --tool-path .local/ef`) so `tools/check-migrations.sh` verifies every module `DbContext`. When adding a migration for a module, pass its context explicitly: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
 
 ## Messaging
 
@@ -239,7 +239,7 @@ NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.p
 |---|---|---|
 | .NET SDK | 10.0.404, pinned in global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
-| dotnet-ef | 10.0.15 | MIT |
+| dotnet-ef | 10.0.16 | MIT |
 | PostgreSQL with pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |
 | Valkey | 9.2.0 | BSD-3-Clause |
 | RabbitMQ management | 4.3.7 | MPL-2.0 |
