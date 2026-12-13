@@ -44,7 +44,7 @@ jobs:
       - run: dotnet format AriadnevFeed.slnx --no-restore --verify-no-changes
       - name: Check the database model matches its migrations
         run: |
-          dotnet tool install dotnet-ef --version 10.0.15 --tool-path "$RUNNER_TEMP/ef"
+          dotnet tool install dotnet-ef --version 10.0.16 --tool-path "$RUNNER_TEMP/ef"
           DOTNET_EF="$RUNNER_TEMP/ef/dotnet-ef" bash tools/check-migrations.sh
       - name: Run unit and architecture tests
         run: |
