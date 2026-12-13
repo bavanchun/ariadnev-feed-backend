@@ -19,7 +19,7 @@ internal static class CurrentUserEndpoint
         group.MapGet("/me", GetAsync)
             .WithName(RouteName)
             .WithSummary("Current authenticated user")
-            .WithDescription("Returns the profile of the authenticated member associated with the bearer access token.")
+            .WithDescription("Returns the profile of the authenticated member associated with the bearer access token, with the names of the roles the account holds (empty for a member without a role).")
             .RequireAuthorization(IdentityOptions.ApiScopePolicy)
             .Produces<CurrentUser>(StatusCodes.Status200OK, HalNegotiation.HalForms, HalNegotiation.Hal)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -66,6 +66,7 @@ internal static class CurrentUserEndpoint
             user.DisplayName,
             user.GitHubLogin,
             user.AvatarUrl,
+            user.Roles,
             new CurrentUserLinks(new Link(self)));
         return HalResults.Ok(context, resource, CachePolicy.PrivateNoStore, representation);
     }
