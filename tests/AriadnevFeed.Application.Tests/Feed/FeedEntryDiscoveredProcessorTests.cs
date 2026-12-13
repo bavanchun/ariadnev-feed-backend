@@ -1,6 +1,7 @@
 using System.Diagnostics.Metrics;
 using AriadnevFeed.Application.Feed;
 using AriadnevFeed.Application.Ingestion.Events;
+using AriadnevFeed.Application.Platform;
 using AriadnevFeed.Domain.Feed;
 using Xunit;
 
@@ -15,12 +16,14 @@ public sealed class FeedEntryDiscoveredProcessorTests
     {
         var store = new InMemoryFeedStore();
         var clock = new AdjustableTimeProvider(BaseTime);
-        var processor = new FeedEntryDiscoveredProcessor(store, clock);
+        var afterCommit = new DeferredAfterCommit();
+        var processor = new FeedEntryDiscoveredProcessor(store, afterCommit, clock);
         var metrics = new FeedMetricsProbe();
         using var listener = CreateMeterListener(metrics);
 
         var sourceId = Guid.CreateVersion7(BaseTime);
         await processor.HandleAsync(CreateEvent(sourceId, "First Title", "First excerpt", "hash-v1", BaseTime), TestContext.Current.CancellationToken);
+        afterCommit.Commit();
 
         var stored = Assert.Single(store.Items.Values);
         Assert.Equal(7, stored.Id.Version);
@@ -36,13 +39,15 @@ public sealed class FeedEntryDiscoveredProcessorTests
     {
         var store = new InMemoryFeedStore();
         var clock = new AdjustableTimeProvider(BaseTime);
-        var processor = new FeedEntryDiscoveredProcessor(store, clock);
+        var afterCommit = new DeferredAfterCommit();
+        var processor = new FeedEntryDiscoveredProcessor(store, afterCommit, clock);
         var metrics = new FeedMetricsProbe();
         using var listener = CreateMeterListener(metrics);
 
         var sourceId = Guid.CreateVersion7(BaseTime);
         var first = CreateEvent(sourceId, "First Title", "First excerpt", "hash-v1", BaseTime);
         await processor.HandleAsync(first, TestContext.Current.CancellationToken);
+        afterCommit.Commit();
 
         var stored = Assert.Single(store.Items.Values);
         var originalId = stored.Id;
@@ -58,6 +63,7 @@ public sealed class FeedEntryDiscoveredProcessorTests
             ObservedAt = BaseTime.AddMinutes(15),
         };
         await processor.HandleAsync(revised, TestContext.Current.CancellationToken);
+        afterCommit.Commit();
 
         Assert.Equal(originalId, stored.Id);
         Assert.Equal(originalListedAt, stored.ListedAt);
@@ -69,12 +75,57 @@ public sealed class FeedEntryDiscoveredProcessorTests
         var sameHash = revised with { ObservedAt = BaseTime.AddMinutes(30) };
         await processor.HandleAsync(older, TestContext.Current.CancellationToken);
         await processor.HandleAsync(sameHash, TestContext.Current.CancellationToken);
+        afterCommit.Commit();
 
         Assert.Equal("Updated Title", stored.Title);
         Assert.Equal("web.dev Official Blog", store.Sources[sourceId].Name);
         Assert.Equal(1L, metrics.Created);
         Assert.Equal(1L, metrics.Revised);
         Assert.Equal(2L, metrics.Ignored);
+    }
+
+    [Fact]
+    public async Task CountsCreatedRevisedAndIgnoredItemsOnlyAfterTheTransactionCommits()
+    {
+        var store = new InMemoryFeedStore();
+        var clock = new AdjustableTimeProvider(BaseTime);
+        var afterCommit = new DeferredAfterCommit();
+        var processor = new FeedEntryDiscoveredProcessor(store, afterCommit, clock);
+        var metrics = new FeedMetricsProbe();
+        using var listener = CreateMeterListener(metrics);
+
+        var first = CreateEvent(Guid.CreateVersion7(BaseTime), "First Title", "First excerpt", "hash-v1", BaseTime);
+        await processor.HandleAsync(first, TestContext.Current.CancellationToken);
+        await processor.HandleAsync(first with { Title = "Updated Title", ContentHash = "hash-v2", ObservedAt = BaseTime.AddMinutes(5) }, TestContext.Current.CancellationToken);
+        await processor.HandleAsync(first with { ObservedAt = BaseTime.AddMinutes(-5) }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0L, metrics.Created);
+        Assert.Equal(0L, metrics.Revised);
+        Assert.Equal(0L, metrics.Ignored);
+
+        afterCommit.Commit();
+
+        Assert.Equal(1L, metrics.Created);
+        Assert.Equal(1L, metrics.Revised);
+        Assert.Equal(1L, metrics.Ignored);
+    }
+
+    [Fact]
+    public async Task CountsNothingWhenTheTransactionRollsBack()
+    {
+        var store = new InMemoryFeedStore();
+        var afterCommit = new DeferredAfterCommit();
+        var processor = new FeedEntryDiscoveredProcessor(store, afterCommit, new AdjustableTimeProvider(BaseTime));
+        var metrics = new FeedMetricsProbe();
+        using var listener = CreateMeterListener(metrics);
+
+        await processor.HandleAsync(
+            CreateEvent(Guid.CreateVersion7(BaseTime), "First Title", "First excerpt", "hash-v1", BaseTime),
+            TestContext.Current.CancellationToken);
+        afterCommit.RollBack();
+        afterCommit.Commit();
+
+        Assert.Equal(0L, metrics.Created);
     }
 
     private static FeedEntryDiscovered CreateEvent(
@@ -140,6 +191,26 @@ public sealed class FeedEntryDiscoveredProcessorTests
                 Interlocked.Add(ref _ignored, value);
             }
         }
+    }
+
+    /// <summary>Holds effects the way a unit of work does until the test commits or rolls back.</summary>
+    private sealed class DeferredAfterCommit : IAfterCommit
+    {
+        private readonly List<Action> _pending = [];
+
+        public void Run(Action effect) => _pending.Add(effect);
+
+        public void Commit()
+        {
+            foreach (var effect in _pending)
+            {
+                effect();
+            }
+
+            _pending.Clear();
+        }
+
+        public void RollBack() => _pending.Clear();
     }
 
     private sealed class AdjustableTimeProvider(DateTimeOffset initial) : TimeProvider

@@ -142,9 +142,7 @@ public sealed class FeedReadModelIntegrationTests(PlatformContainers platform) :
         feedState.Update(ReadFixture("sample-rss-v2.xml"), "\"etag-v2\"");
         await MakeSourceDueAsync(dataSource, "fixture-rss", token);
 
-        await UntilAsync(async () => metrics.Revised >= 1, token);
-
-        var revised = await ReadItemSnapshotAsync(dataSource, "sample-rss-2", token);
+        var revised = await WaitForCommittedTitleAsync(dataSource, "sample-rss-2", "Bai viet tieng Viet (da cap nhat)", token);
         Assert.Equal(initial.Id, revised.Id);
         Assert.Equal(initial.ListedAt, revised.ListedAt);
         Assert.Equal("Bai viet tieng Viet (da cap nhat)", revised.Title);
@@ -173,6 +171,9 @@ public sealed class FeedReadModelIntegrationTests(PlatformContainers platform) :
         Assert.Equal(revised.ListedAt, afterStale.ListedAt);
         Assert.Equal("Bai viet tieng Viet (da cap nhat)", afterStale.Title);
         Assert.Equal("Noi dung tom tat moi cho bai viet thu hai.", afterStale.Excerpt);
+        // Messages are handled one at a time, so the revision's count has landed before the stale one's.
+        Assert.Equal(1L, metrics.Revised);
+        Assert.Equal(1L, metrics.Ignored);
         await host.StopAsync(token);
     }
 
@@ -658,6 +659,25 @@ public sealed class FeedReadModelIntegrationTests(PlatformContainers platform) :
         await using (command.ConfigureAwait(false))
         {
             return Assert.IsType<long>(await command.ExecuteScalarAsync(token).ConfigureAwait(false));
+        }
+    }
+
+    // Another connection sees a revision only once the inbox transaction that wrote it has committed.
+    private static async Task<ItemSnapshot> WaitForCommittedTitleAsync(
+        NpgsqlDataSource source,
+        string externalId,
+        string title,
+        CancellationToken token)
+    {
+        while (true)
+        {
+            var snapshot = await ReadItemSnapshotAsync(source, externalId, token).ConfigureAwait(false);
+            if (string.Equals(snapshot.Title, title, StringComparison.Ordinal))
+            {
+                return snapshot;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), token).ConfigureAwait(false);
         }
     }
 
