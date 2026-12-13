@@ -98,6 +98,64 @@ public sealed class AppHostStandInOptionsTests
     }
 
     [Fact]
+    public void AllowsDevelopmentAdminWithGitHubStandInInDevelopment()
+    {
+        var env = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DOTNET_ENVIRONMENT"] = "Development",
+        };
+
+        var options = StandInOptions.Resolve(
+            ["--github-stand-in", "--seed-feed", "--dev-admin"],
+            Environments.Development,
+            key => env.GetValueOrDefault(key));
+
+        Assert.True(options.UseGitHubStandIn);
+        Assert.True(options.SeedFeed);
+        Assert.True(options.DevelopmentAdmin);
+    }
+
+    [Theory]
+    [InlineData("Production", null, "Production")]
+    [InlineData(null, "Staging", "Staging")]
+    [InlineData(null, null, "Production")]
+    [InlineData("Production", "Development", "Development")]
+    public void RefusesDevelopmentAdminOutsideDevelopment(
+        string? dotnetEnvironment,
+        string? aspNetCoreEnvironment,
+        string hostEnvironmentName)
+    {
+        var env = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DOTNET_ENVIRONMENT"] = dotnetEnvironment,
+            ["ASPNETCORE_ENVIRONMENT"] = aspNetCoreEnvironment,
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            StandInOptions.Resolve(
+                ["--github-stand-in", "--dev-admin"],
+                hostEnvironmentName,
+                key => env.GetValueOrDefault(key)));
+
+        Assert.Contains("--dev-admin", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Development", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RefusesDevelopmentAdminWithoutGitHubStandInInDevelopment()
+    {
+        var env = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DOTNET_ENVIRONMENT"] = "Development",
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            StandInOptions.Resolve(["--dev-admin"], Environments.Development, key => env.GetValueOrDefault(key)));
+
+        Assert.Contains("--github-stand-in", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RefusesSeedFeedWithoutGitHubStandInInDevelopment()
     {
         var env = new Dictionary<string, string?>(StringComparer.Ordinal)
@@ -123,5 +181,6 @@ public sealed class AppHostStandInOptionsTests
 
         Assert.False(options.UseGitHubStandIn);
         Assert.False(options.SeedFeed);
+        Assert.False(options.DevelopmentAdmin);
     }
 }

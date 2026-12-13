@@ -65,6 +65,14 @@ internal static partial class GitHubCallbackEndpoint
                 type: Problems.DefaultType);
         }
 
+#if DEBUG
+        var developmentAdminGrant = context.RequestServices.GetService<DevelopmentAdminGrant>();
+        if (developmentAdminGrant is not null)
+        {
+            await developmentAdminGrant.ApplyAsync(gitHubId, user.Id, cancellationToken).ConfigureAwait(false);
+        }
+#endif
+
         await SignInCookieAsync(context, user.Id).ConfigureAwait(false);
         LogGitHubSignInSucceeded(logger, user.Id);
         return Results.LocalRedirect(returnUrl!);
