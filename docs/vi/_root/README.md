@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: c9499d031db402c136183234773d2f2934dfda873efbcd3ce9c461e049122d30
+source_sha256: fce9854efe9ae5c7fd52a28f55a211112e6278c1085e4f5090a7bed709c2c682
 ---
 
 # Backend AriadnevFeed
@@ -224,7 +224,7 @@ Mọi endpoint REST công khai đều đặt dưới `/v1`, tuân thủ thương
 | `GET /v1` | không | Tài nguyên gốc cung cấp `_links.self`, `_links.feedItems` dạng template, `_links.me`, và `_links.openidConfiguration`. |
 | `GET /v1/feed/items` | không | Danh sách mục tin phân trang (`cursor`, `limit` 1–50, mặc định 20), sắp xếp mới nhất trước theo `listedAt` rồi đến `id`, kèm `_embedded.items` và `_links.next` khi còn trang kế. |
 | `GET /v1/feed/items/{id}` | không | Chi tiết một mục tin kèm `_embedded.source` (`_links.site` tới trang nguồn) và `_links.original` (`text/html`) tới bài viết gốc. |
-| `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `_links.self`). |
+| `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `roles`, `_links.self`). `roles` liệt kê tên các vai trò tài khoản đang giữ theo thứ tự ordinal và rỗng với thành viên không có vai trò nào; hiện chưa có gì ở production gán vai trò. |
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'

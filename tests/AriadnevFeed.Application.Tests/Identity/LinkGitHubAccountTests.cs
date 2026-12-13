@@ -205,7 +205,7 @@ public sealed class LinkGitHubAccountTests
             var match = _byGitHubId.Values.FirstOrDefault(user => user.Id == userId);
             return Task.FromResult(match is null
                 ? null
-                : new CurrentUserView(match.Id, match.DisplayName, match.GitHubLogin, match.AvatarUrl));
+                : new CurrentUserView(match.Id, match.DisplayName, match.GitHubLogin, match.AvatarUrl, []));
         }
     }
 }

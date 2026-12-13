@@ -22,6 +22,7 @@ public static class IdentityServices
             {
                 options.User.RequireUniqueEmail = false;
             })
+            .AddRoles<IdentityRole<Guid>>()
             .AddEntityFrameworkStores<IdentityDbContext>();
 
         var dataProtection = services.AddDataProtection()

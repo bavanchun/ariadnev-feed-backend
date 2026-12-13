@@ -78,6 +78,7 @@ public sealed class FeedAndCurrentUserContractTests
             "Ada Lovelace",
             "ada-lovelace",
             AvatarUrl: null,
+            Roles: ["admin"],
             new CurrentUserLinks(new Link("/v1/me")));
 
         var context = new DefaultHttpContext();
@@ -95,6 +96,7 @@ public sealed class FeedAndCurrentUserContractTests
         Assert.Equal("ada-lovelace", root.GetProperty("githubLogin").GetString());
         Assert.False(root.TryGetProperty("gitHubLogin", out _));
         Assert.Equal(JsonValueKind.Null, root.GetProperty("avatarUrl").ValueKind);
+        Assert.Equal(["admin"], root.GetProperty("roles").EnumerateArray().Select(static role => role.GetString()).ToArray());
         Assert.Equal("/v1/me", root.GetProperty("_links").GetProperty("self").GetProperty("href").GetString());
         Assert.False(root.TryGetProperty("_templates", out _));
     }
@@ -185,7 +187,7 @@ public sealed class FeedAndCurrentUserContractTests
         AssertRequiredProperties(sourceLinks, "site");
         Assert.False(sourceLinks.GetProperty("properties").TryGetProperty("self", out _));
 
-        AssertRequiredProperties(schemas.GetProperty("CurrentUser"), "id", "displayName", "githubLogin", "_links");
+        AssertRequiredProperties(schemas.GetProperty("CurrentUser"), "id", "displayName", "githubLogin", "roles", "_links");
         AssertRequiredProperties(schemas.GetProperty("CurrentUserLinks"), "self");
     }
 

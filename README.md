@@ -219,7 +219,7 @@ All public REST endpoints live under `/v1`, honour `Accept` content negotiation 
 | `GET /v1` | none | Root resource advertising `_links.self`, templated `_links.feedItems`, `_links.me`, and `_links.openidConfiguration`. |
 | `GET /v1/feed/items` | none | Paginated feed item collection (`cursor`, `limit` 1–50, default 20) ordered newest first by `listedAt` then `id`, with `_embedded.items` and optional `_links.next`. |
 | `GET /v1/feed/items/{id}` | none | Feed item detail with `_embedded.source` (`_links.site` to the source site) and `_links.original` (`text/html`) to the publisher article. |
-| `GET /v1/me` | `Bearer` token (`api` scope) | Authenticated current user profile (`id`, `displayName`, `githubLogin`, `avatarUrl`, `_links.self`). |
+| `GET /v1/me` | `Bearer` token (`api` scope) | Authenticated current user profile (`id`, `displayName`, `githubLogin`, `avatarUrl`, `roles`, `_links.self`). `roles` lists the names of the roles the account holds in ordinal order and is empty for a member without one; nothing in production assigns a role yet. |
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'
