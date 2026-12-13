@@ -26,6 +26,7 @@ public static class PlatformServices
         });
         services.AddScoped<ModuleConnection>();
         services.AddScoped<UnitOfWork>();
+        services.AddScoped<IAfterCommit>(provider => provider.GetRequiredService<UnitOfWork>());
         services.AddScoped<DatabaseMigrator>();
         services.AddModuleDbContext<PlatformDbContext>();
         services.AddSingleton<IConnectionMultiplexer>(provider =>

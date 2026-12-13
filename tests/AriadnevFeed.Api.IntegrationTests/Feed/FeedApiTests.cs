@@ -5,6 +5,7 @@ using System.Text.Json;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Application.Feed;
 using AriadnevFeed.Application.Ingestion.Events;
+using AriadnevFeed.Application.Platform;
 using AriadnevFeed.Infrastructure.Persistence;
 using AriadnevFeed.Tests.Support;
 using Microsoft.AspNetCore.Hosting;
@@ -283,7 +284,10 @@ public sealed class FeedApiTests(PlatformContainers platform) : IClassFixture<Pl
             {
                 var unitOfWork = scope.ServiceProvider.GetRequiredService<UnitOfWork>();
                 var store = scope.ServiceProvider.GetRequiredService<IFeedStore>();
-                var processor = new FeedEntryDiscoveredProcessor(store, new FixedTimeProvider(timestamp));
+                var processor = new FeedEntryDiscoveredProcessor(
+                    store,
+                    scope.ServiceProvider.GetRequiredService<IAfterCommit>(),
+                    new FixedTimeProvider(timestamp));
                 var integrationEvent = new FeedEntryDiscovered(
                     sourceId,
                     "example-feed",

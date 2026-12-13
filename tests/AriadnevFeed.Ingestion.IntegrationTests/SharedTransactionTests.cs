@@ -57,6 +57,70 @@ public sealed class SharedTransactionTests(PlatformContainers platform) : IClass
     }
 
     [Fact]
+    public async Task AfterCommitEffectsRunOnceTheWorkIsVisibleAndNeverAfterARollBack()
+    {
+        using var timeLimit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeLimit.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeLimit.Token;
+
+        await using var source = NpgsqlDataSource.Create(platform.Postgres);
+        await ResetStateAsync(source, token);
+
+        await using var host = BuildHost(services => services.AddModuleDbContext<TestModuleDbContext>());
+
+        var committedId = Guid.CreateVersion7();
+        var effects = new List<string>();
+        long? rowsSeenByEffect = null;
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<UnitOfWork>();
+            var afterCommit = scope.ServiceProvider.GetRequiredService<IAfterCommit>();
+            var moduleDb = scope.ServiceProvider.GetRequiredService<TestModuleDbContext>();
+            Assert.Throws<InvalidOperationException>(() => afterCommit.Run(() => effects.Add("outside")));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => unitOfWork.ExecuteAsync(_ =>
+            {
+                moduleDb.Entries.Add(new TestModuleEntry { Id = Guid.CreateVersion7(), Label = "thrown" });
+                afterCommit.Run(() => effects.Add("thrown"));
+                throw new InvalidOperationException("Abort before commit.");
+            }, token));
+
+            await unitOfWork.ExecuteAsync(_ =>
+            {
+                moduleDb.Entries.Add(new TestModuleEntry { Id = committedId, Label = "committed" });
+                afterCommit.Run(() => throw new InvalidOperationException("A failing effect must not fail committed work."));
+                afterCommit.Run(() =>
+                {
+                    effects.Add("committed");
+                    using var command = source.CreateCommand($"SELECT count(*) FROM test_module.entries WHERE id = '{committedId:D}'");
+                    rowsSeenByEffect = (long?)command.ExecuteScalar();
+                });
+                return Task.CompletedTask;
+            }, token);
+        }
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<UnitOfWork>();
+            var afterCommit = scope.ServiceProvider.GetRequiredService<IAfterCommit>();
+            var moduleDb = scope.ServiceProvider.GetRequiredService<TestModuleDbContext>();
+
+            // The duplicate key fails in the database while the changes are flushed, before the commit.
+            await Assert.ThrowsAsync<DbUpdateException>(() => unitOfWork.ExecuteAsync(_ =>
+            {
+                moduleDb.Entries.Add(new TestModuleEntry { Id = committedId, Label = "duplicate" });
+                afterCommit.Run(() => effects.Add("duplicate"));
+                return Task.CompletedTask;
+            }, token));
+        }
+
+        Assert.Equal(["committed"], effects);
+        Assert.Equal(1L, rowsSeenByEffect);
+        Assert.Equal(1L, await CountAsync(source, "SELECT count(*) FROM test_module.entries", token));
+    }
+
+    [Fact]
     public async Task InboxDeliveryRollsBackBothInboxAndModuleWritesWhenProcessorThrows()
     {
         using var timeLimit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

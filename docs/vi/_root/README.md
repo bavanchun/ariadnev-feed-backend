@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 55179fa9d1e359f4e3ed9b02bcbbc7ac86b6b082860582211b45e1058a8ee40e
+source_sha256: c9499d031db402c136183234773d2f2934dfda873efbcd3ce9c461e049122d30
 ---
 
 # Backend AriadnevFeed
@@ -153,7 +153,7 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
   - `ariadnevfeed.ingestion.fetches` (counter, thẻ `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): số mục mới hoặc đã thay đổi được đưa vào outbox.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): số mục không hợp lệ bị bỏ qua khi phân tích.
-- **Chỉ số mô hình đọc tin** (meter `AriadnevFeed.Feed`):
+- **Chỉ số mô hình đọc tin** (meter `AriadnevFeed.Feed`). Mỗi bộ đếm chỉ tăng sau khi giao dịch inbox áp dụng sự kiện đã commit, nên một lần giao bị hoàn tác cùng các lần thử lại của nó không được tính:
   - `ariadnevfeed.feed.items_created` (counter): số mục tin mới được lưu vào `feed.items`.
   - `ariadnevfeed.feed.items_revised` (counter): số mục tin hiện có được cập nhật từ phiên bản mới hơn có thay đổi.
   - `ariadnevfeed.feed.revisions_ignored` (counter): số phiên bản cũ hơn hoặc không thay đổi bị bỏ qua.

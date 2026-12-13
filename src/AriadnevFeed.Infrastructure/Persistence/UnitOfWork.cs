@@ -1,15 +1,32 @@
 using System.Data.Common;
+using AriadnevFeed.Application.Platform;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace AriadnevFeed.Infrastructure.Persistence;
 
-public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider services)
+public sealed partial class UnitOfWork(
+    ModuleConnection connection,
+    IServiceProvider services,
+    ILogger<UnitOfWork> logger) : IAfterCommit
 {
+    private readonly List<Action> _afterCommit = [];
     private bool _isActive;
 
     public bool HasActiveTransaction => _isActive;
+
+    public void Run(Action effect)
+    {
+        ArgumentNullException.ThrowIfNull(effect);
+        if (!_isActive)
+        {
+            throw new InvalidOperationException("An after-commit effect must be registered inside an active unit of work.");
+        }
+
+        _afterCommit.Add(effect);
+    }
 
     public async Task ExecuteAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken)
     {
@@ -23,6 +40,7 @@ public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider ser
         var dbConnection = await connection.GetOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var transaction = await dbConnection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var enlisted = new List<DbContext>(contexts.Length);
+        Action[] committedEffects;
 
         await using (transaction.ConfigureAwait(false))
         {
@@ -38,6 +56,7 @@ public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider ser
                 await action(cancellationToken).ConfigureAwait(false);
                 await SaveChangesAsync(enlisted, cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                committedEffects = [.. _afterCommit];
             }
             catch
             {
@@ -47,7 +66,26 @@ public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider ser
             finally
             {
                 _isActive = false;
+                _afterCommit.Clear();
                 await DetachContextsAsync(enlisted).ConfigureAwait(false);
+            }
+        }
+
+        RunCommittedEffects(committedEffects);
+    }
+
+    private void RunCommittedEffects(Action[] effects)
+    {
+        foreach (var effect in effects)
+        {
+            try
+            {
+                effect();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // The work is committed; failing here would make a caller retry work that already happened.
+                LogAfterCommitFailure(logger, exception.GetType().Name);
             }
         }
     }
@@ -102,4 +140,7 @@ public sealed class UnitOfWork(ModuleConnection connection, IServiceProvider ser
 
         return resolved.ToArray();
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "An after-commit effect failed with {FailureType}")]
+    private static partial void LogAfterCommitFailure(ILogger logger, string failureType);
 }
