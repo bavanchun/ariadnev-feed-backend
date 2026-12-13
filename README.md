@@ -148,7 +148,7 @@ Attribution is provided by the source name and the link to the original article 
   - `ariadnevfeed.ingestion.fetches` (counter, tag `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): new or changed entries enqueued.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): invalid entries skipped during parsing.
-- **Feed read-model metrics** (meter `AriadnevFeed.Feed`):
+- **Feed read-model metrics** (meter `AriadnevFeed.Feed`). Each counter moves only after the inbox transaction that applied the event commits, so a rolled-back delivery and its retries are not counted:
   - `ariadnevfeed.feed.items_created` (counter): new feed items stored in `feed.items`.
   - `ariadnevfeed.feed.items_revised` (counter): existing feed items updated by a newer changed revision.
   - `ariadnevfeed.feed.revisions_ignored` (counter): older or unchanged revisions ignored.

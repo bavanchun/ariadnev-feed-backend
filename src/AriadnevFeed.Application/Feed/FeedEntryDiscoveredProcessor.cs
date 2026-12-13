@@ -6,6 +6,7 @@ namespace AriadnevFeed.Application.Feed;
 
 public sealed class FeedEntryDiscoveredProcessor(
     IFeedStore store,
+    IAfterCommit afterCommit,
     TimeProvider clock) : IIntegrationEventProcessor<FeedEntryDiscovered>
 {
     public async Task HandleAsync(FeedEntryDiscovered integrationEvent, CancellationToken cancellationToken)
@@ -69,7 +70,7 @@ public sealed class FeedEntryDiscoveredProcessor(
                 integrationEvent.ObservedAt,
                 now);
             await store.SaveItemAsync(item, cancellationToken).ConfigureAwait(false);
-            FeedTelemetry.ItemsCreated.Add(1);
+            afterCommit.Run(static () => FeedTelemetry.ItemsCreated.Add(1));
             return;
         }
 
@@ -85,10 +86,10 @@ public sealed class FeedEntryDiscoveredProcessor(
         if (existing.ApplyRevision(revision, now))
         {
             await store.SaveItemAsync(existing, cancellationToken).ConfigureAwait(false);
-            FeedTelemetry.ItemsRevised.Add(1);
+            afterCommit.Run(static () => FeedTelemetry.ItemsRevised.Add(1));
             return;
         }
 
-        FeedTelemetry.RevisionsIgnored.Add(1);
+        afterCommit.Run(static () => FeedTelemetry.RevisionsIgnored.Add(1));
     }
 }
