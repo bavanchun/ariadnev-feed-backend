@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using AriadnevFeed.Api.Identity;
 using AriadnevFeed.ServiceDefaults;
 using AriadnevFeed.Tests.Support;
 using Microsoft.AspNetCore.Builder;
@@ -179,6 +180,33 @@ public sealed class ProductionHostingTests(PlatformContainers platform) : IClass
 
         var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
         Assert.Contains("Hosting:TrustedProxyNetworks", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DevelopmentAdminListFailsStartupInProduction()
+    {
+        using var certs = EphemeralProductionCertificates.Create();
+        var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
+        {
+            ["urls"] = "http://127.0.0.1:0",
+            ["Identity:Issuer"] = ExpectedIssuer,
+            ["Identity:SigningCertificate:Path"] = certs.SigningPath,
+            ["Identity:SigningCertificate:Password"] = certs.Password,
+            ["Identity:EncryptionCertificate:Path"] = certs.EncryptionPath,
+            ["Identity:EncryptionCertificate:Password"] = certs.Password,
+            ["Identity:Clients:Web:ClientSecret"] = "test-prod-web-secret",
+            [IdentityOptions.DevelopmentAdminGitHubIdsKey + ":0"] = "900002",
+        };
+
+        await using var factory = new WebApplicationFactory<ApiHost>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains(IdentityOptions.DevelopmentAdminGitHubIdsKey, exception.Message, StringComparison.Ordinal);
+        Assert.Contains("only allowed in the Development environment", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]

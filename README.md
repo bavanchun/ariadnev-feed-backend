@@ -174,6 +174,13 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
 ```
 
+- **Development admin sign-in (`--dev-admin`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`) for trying and checking the admin screens locally. The stand-in's authorize page then asks which account signs in, `Development member` (GitHub id 900001, login `ariadnev-dev`) or `Development admin` (900002, `ariadnev-dev-admin`), and the API gives the admin account the `admin` role at sign-in, so `GET /v1/me` returns `"roles": ["admin"]` for it. The AppHost passes `Identity__DevelopmentAdminGitHubIds__0` to the API. The code that gives the role is compiled into Debug builds only (the container image is a Release build), runs only in `Development`, and only while the stand-in's user endpoint is configured; the API refuses to start when `Identity:DevelopmentAdminGitHubIds` is set in a Release build, outside `Development`, or without the stand-in, and logs a warning for every role it gives. The role stays in the local database until it is reset.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed --dev-admin
+```
+
 - **Real GitHub sign-in (local development OAuth App)**: export `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GITHUB_OAUTH_CLIENT_SECRET` (or the `Parameters__*` POSIX aliases mapped by `SecretParameterAliases`) silently in your interactive shell, then start the AppHost:
 
 ```bash

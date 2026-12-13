@@ -96,6 +96,16 @@ if (standInOptions.UseGitHubStandIn)
         .WithEnvironment("Identity__GitHub__TokenEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/access_token"))
         .WithEnvironment("Identity__GitHub__UserInformationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/user"));
 
+    if (standInOptions.DevelopmentAdmin)
+    {
+        // The stand-in asks which development account signs in, and the API gives its admin
+        // account the admin role at sign-in (Debug builds in Development only).
+        standIn.WithEnvironment("GitHubStandIn__OfferAdmin", "true");
+        api.WithEnvironment(
+            "Identity__DevelopmentAdminGitHubIds__0",
+            StandInOptions.DevelopmentAdminGitHubId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     if (standInOptions.SeedFeed)
     {
         ingestion.WaitFor(standIn)

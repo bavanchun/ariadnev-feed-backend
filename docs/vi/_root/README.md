@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 7a4356b227527cbfbbac1eed8d38546244b74abb2509b8281a2a6168f058ed32
+source_sha256: c52c6f518cd8e9c3995a6f6458023538998b2e5aaf52a575db47ba92238d9840
 ---
 
 # Backend AriadnevFeed
@@ -177,6 +177,13 @@ aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --g
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
+```
+
+- **Đăng nhập quản trị cho môi trường phát triển (`--dev-admin`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`) để thử và kiểm tra các màn hình quản trị ở máy local. Khi đó trang authorize của máy chủ giả lập hỏi tài khoản nào đăng nhập, `Development member` (GitHub id 900001, login `ariadnev-dev`) hay `Development admin` (900002, `ariadnev-dev-admin`), và API gán vai trò `admin` cho tài khoản quản trị lúc đăng nhập, nên `GET /v1/me` trả `"roles": ["admin"]` cho tài khoản đó. AppHost truyền `Identity__DevelopmentAdminGitHubIds__0` cho API. Mã gán vai trò chỉ được biên dịch vào bản build Debug (image container là bản build Release), chỉ chạy trong `Development`, và chỉ khi endpoint người dùng của máy chủ giả lập được cấu hình; API từ chối khởi động khi `Identity:DevelopmentAdminGitHubIds` được đặt trong bản build Release, ngoài `Development`, hoặc khi không có máy chủ giả lập, và ghi một cảnh báo cho mỗi lần gán vai trò. Vai trò còn lại trong cơ sở dữ liệu local cho tới khi cơ sở dữ liệu được đặt lại.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed --dev-admin
 ```
 
 - **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, và `GITHUB_OAUTH_CLIENT_SECRET` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:

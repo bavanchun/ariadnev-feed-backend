@@ -10,7 +10,16 @@ public sealed class IdentityOptions
     public const string GitHubProviderName = "GitHub";
     public const string ApiScopePolicy = "ApiScope";
 
+    public const string DevelopmentAdminGitHubIdsKey = SectionName + ":" + nameof(DevelopmentAdminGitHubIds);
+
     public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>
+    /// GitHub account ids that receive the admin role when they sign in through the local GitHub
+    /// stand-in. Only a Debug build in the Development environment, with the stand-in's user
+    /// endpoint configured, accepts it; the startup guard refuses it everywhere else.
+    /// </summary>
+    public IList<long> DevelopmentAdminGitHubIds { get; } = [];
 
     public bool UseEphemeralKeys { get; set; }
 
