@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-asus.md
-source_sha256: 26bb68a9efaaac01c2ea8b565bff8f8a7bc3679e45ac1efe1208d7e744f1db6c
+source_sha256: b4e372d8fabf41d4cea1c34cfcd36d0e0be492791e28445c5db0b274b6cca6c2
 ---
 
 # Vận hành backend trên máy ASUS
@@ -152,16 +152,19 @@ Production (`ariadnev-feed`) yêu cầu `ARIADNEV_DEPLOY_CONTEXT=release` và đ
 Chạy stack diễn tập (`ariadnev-feed-rehearsal`) thủ công sau khi đã cấp phát bí mật diễn tập và build cục bộ `<image-tag>` (không bật AppHost):
 
 ```bash
-# 1. Chạy database migration (container ops chạy một lần, tự xóa khi thoát)
+# 1. Kiểm tra máy trước (thư mục dữ liệu Docker, route chồng lấn, tài nguyên); dừng nếu thất bại
+bash deploy/host/preflight.sh
+
+# 2. Chạy database migration (container ops chạy một lần, tự xóa khi thoát)
 bash deploy/host/compose-up.sh --project rehearsal <image-tag> --ops bootstrap  # chỉ dùng khi cơ sở dữ liệu chưa có
 bash deploy/host/backup.sh --project ariadnev-feed-rehearsal --reason pre-deploy
 bash deploy/host/compose-up.sh --project rehearsal <image-tag> --ops migrate
 
-# 2. Khởi động hoặc cập nhật toàn bộ dịch vụ diễn tập và chờ đạt trạng thái healthy
+# 3. Khởi động hoặc cập nhật toàn bộ dịch vụ diễn tập và chờ đạt trạng thái healthy
 bash deploy/host/compose-up.sh --project rehearsal <image-tag>
 bash deploy/host/wait-healthy.sh ariadnev-feed-rehearsal
 
-# 3. Dừng và gỡ bỏ container cùng volume diễn tập (từ chối production)
+# 4. Dừng và gỡ bỏ container cùng volume diễn tập (từ chối production)
 bash deploy/host/rehearsal-teardown.sh
 ```
 

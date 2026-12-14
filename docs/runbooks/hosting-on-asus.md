@@ -147,16 +147,19 @@ Production (`ariadnev-feed`) requires `ARIADNEV_DEPLOY_CONTEXT=release` and is m
 Run the rehearsal stack (`ariadnev-feed-rehearsal`) manually after provisioning rehearsal secrets and building `<image-tag>` locally (with no AppHost running):
 
 ```bash
-# 1. Initialize a fresh database if needed, verify the backup, then migrate
+# 1. Check the host first (Docker data root, route overlap, resources); stop if it fails
+bash deploy/host/preflight.sh
+
+# 2. Initialize a fresh database if needed, verify the backup, then migrate
 bash deploy/host/compose-up.sh --project rehearsal <image-tag> --ops bootstrap  # fresh database only
 bash deploy/host/backup.sh --project ariadnev-feed-rehearsal --reason pre-deploy
 bash deploy/host/compose-up.sh --project rehearsal <image-tag> --ops migrate
 
-# 2. Start or update all rehearsal services and wait for healthy checks
+# 3. Start or update all rehearsal services and wait for healthy checks
 bash deploy/host/compose-up.sh --project rehearsal <image-tag>
 bash deploy/host/wait-healthy.sh ariadnev-feed-rehearsal
 
-# 3. Stop and remove rehearsal containers and volumes (refuses production)
+# 4. Stop and remove rehearsal containers and volumes (refuses production)
 bash deploy/host/rehearsal-teardown.sh
 ```
 
