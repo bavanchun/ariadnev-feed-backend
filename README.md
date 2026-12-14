@@ -156,6 +156,9 @@ Attribution is provided by the source name and the link to the original article 
   - `ariadnevfeed.repositories.github.requests` (counter, tags `api` = `graphql`/`search` and `outcome` = `ok`/`rate_limited`/`failed`).
   - `ariadnevfeed.repositories.github.points_remaining` (gauge): GraphQL points left in the hourly window.
   - `ariadnevfeed.repositories.github.token_expires_in_days` (gauge): reported only when GitHub sends the token expiry header.
+- **Collection metrics** (same meter):
+  - `ariadnevfeed.repositories.candidates` (counter, tags `source` = `search`/`archive`, `outcome` = `admitted`/`displaced`/`skipped`, and `reason` when skipped).
+  - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, 0 to 1), `ariadnevfeed.repositories.sweep_duration` (histogram, seconds) and `ariadnevfeed.repositories.partition_failures` (counter).
 
 ## GitHub API access
 
@@ -168,6 +171,18 @@ IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
 ```
 
 To rotate it, create the new token in GitHub, store it under the same vault reference, redeploy, confirm that `ariadnevfeed.repositories.github.requests` counts `ok` outcomes, then revoke the old token. The [hosting runbook](docs/runbooks/hosting-on-asus.md#rotation-per-secret-class) gives the deployed steps.
+
+## Repository collection
+
+With `Repositories:Collection:Enabled`, the Ingestion host runs these jobs in order, checking every minute. Days are UTC days. Each run is claimed by one row in `repositories.job_runs`, so a second instance does not repeat it; a run that failed or is incomplete is retried after 15 minutes, and one whose host stopped reporting is taken over after two hours.
+
+1. Make the `star_snapshots` partitions of this month and the next two.
+2. Search GitHub for repositories created in the last 30 days with at least 50 stars, and pushed in the last 7 days with at least 500 (`Repositories:Discovery`). Forks, archived, disabled, mirrored and excluded repositories are never tracked, and at most `Repositories:Discovery:Cap` (50,000) are active.
+3. With `Repositories:Archive:Enabled`, from 01:00, count the previous day's watch events in [GH Archive](https://www.gharchive.org/) and admit repositories with at least 5 of them and 50 stars.
+4. Store one star and fork count for every active repository.
+5. Apply the exclusion list, pause repositories that gained fewer than 10 stars in 30 days after 60 days of tracking (`Repositories:Eviction`), delete the snapshots of repositories gone for 30 days, and keep only Mondays in months older than 13 months.
+
+Compose turns on both the collection and the archive; set `Repositories__Archive__Enabled=false` to stop reading GH Archive alone, or `Repositories__Collection__Enabled=false` to stop all five jobs.
 
 ## Sign-in
 
@@ -188,6 +203,13 @@ aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --g
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
+```
+
+- **Development repository history (`--seed-repositories`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`, and compiled into Debug builds only) that tracks the stand-in's repositories and writes 40 days of made-up star counts for them, which today's sweep continues. The jobs' rows in `repositories.job_runs` then end as `succeeded`.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-repositories
 ```
 
 - **Development admin sign-in (`--dev-admin`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`) for trying and checking the admin screens locally. The stand-in's authorize page then asks which account signs in, `Development member` (GitHub id 900001, login `ariadnev-dev`) or `Development admin` (900002, `ariadnev-dev-admin`), and the API gives the admin account the `admin` role at sign-in, so `GET /v1/me` returns `"roles": ["admin"]` for it. The AppHost passes `Identity__DevelopmentAdminGitHubIds__0` to the API. The code that gives the role is compiled into Debug builds only (the container image is a Release build), runs only in `Development`, and only while the stand-in's user endpoint is configured; the API refuses to start when `Identity:DevelopmentAdminGitHubIds` is set in a Release build, outside `Development`, or without the stand-in, and logs a warning for every role it gives. The role stays in the local database until it is reset.

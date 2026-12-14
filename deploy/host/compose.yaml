@@ -221,6 +221,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-lgtm:4318"
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
       Repositories__Collection__Enabled: "true"
+      Repositories__Archive__Enabled: "true"
     secrets:
       - source: platform_connection_string
         target: ConnectionStrings__platform

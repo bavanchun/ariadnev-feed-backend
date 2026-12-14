@@ -25,6 +25,18 @@ public sealed class GitHubStandInState
     /// </summary>
     public bool OfferAdmin { get; set; }
 
+    /// <summary>The repositories the repository APIs answer from. A test may replace them.</summary>
+    public IReadOnlyList<StandInRepository> Repositories { get; set; } = RepositoryFixtures.All;
+
+    /// <summary>Answer every search with no results, as if nothing matched.</summary>
+    public bool SearchFindsNothing { get; set; }
+
+    /// <summary>Called as each GraphQL request arrives, before it is answered.</summary>
+    public Action? GraphQlRequested { get; set; }
+
+    /// <summary>GH Archive files by name, such as <c>2026-01-31-5.json.gz</c>.</summary>
+    public ConcurrentDictionary<string, byte[]> ArchiveFiles { get; } = new(StringComparer.Ordinal);
+
     public IReadOnlyList<string?> RequestedScopes => _requestedScopes.ToArray();
 
     /// <summary>The token the repository APIs accept: a development value made up for each run.</summary>

@@ -19,4 +19,40 @@ public static class RepositoriesTelemetry
 
     public static readonly Gauge<double> GitHubTokenExpiresInDays =
         Meter.CreateGauge<double>("ariadnevfeed.repositories.github.token_expires_in_days");
+
+    public static readonly Counter<long> Candidates =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.candidates");
+
+    public static readonly Gauge<int> Tracked =
+        Meter.CreateGauge<int>("ariadnevfeed.repositories.tracked");
+
+    public static readonly Counter<long> SnapshotsWritten =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.snapshots_written");
+
+    public static readonly Gauge<double> SweepCoverage =
+        Meter.CreateGauge<double>("ariadnevfeed.repositories.sweep_coverage");
+
+    public static readonly Histogram<double> SweepDuration =
+        Meter.CreateHistogram<double>("ariadnevfeed.repositories.sweep_duration", unit: "s");
+
+    public static readonly Counter<long> PartitionFailures =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.partition_failures");
+
+    public const string DiscoverSpan = "discover repositories";
+    public const string ArchiveSpan = "import gh archive";
+    public const string SweepSpan = "collect star snapshots";
+    public const string MaintainSpan = "maintain repositories";
+    public const string RunKeyAttribute = "ariadnevfeed.job.run_key";
+    public const string OutcomeAttribute = "ariadnevfeed.job.outcome";
+
+    public static void RecordCandidate(string source, string outcome, string? reason = null)
+    {
+        var tags = new TagList { { "source", source }, { "outcome", outcome } };
+        if (reason is not null)
+        {
+            tags.Add("reason", reason);
+        }
+
+        Candidates.Add(1, tags);
+    }
 }

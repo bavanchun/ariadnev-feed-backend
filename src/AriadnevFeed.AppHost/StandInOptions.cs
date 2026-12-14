@@ -2,11 +2,12 @@ using Microsoft.Extensions.Hosting;
 
 namespace AriadnevFeed.AppHost;
 
-internal sealed record StandInOptions(bool UseGitHubStandIn, bool SeedFeed, bool DevelopmentAdmin)
+internal sealed record StandInOptions(bool UseGitHubStandIn, bool SeedFeed, bool DevelopmentAdmin, bool SeedRepositories = false)
 {
     public const string GitHubStandInFlag = "--github-stand-in";
     public const string SeedFeedFlag = "--seed-feed";
     public const string DevelopmentAdminFlag = "--dev-admin";
+    public const string SeedRepositoriesFlag = "--seed-repositories";
 
     /// <summary>The stand-in's development admin account, the one the API may give the admin role.</summary>
     public const long DevelopmentAdminGitHubId = 900002;
@@ -22,6 +23,7 @@ internal sealed record StandInOptions(bool UseGitHubStandIn, bool SeedFeed, bool
         var useGitHubStandIn = args.Contains(GitHubStandInFlag, StringComparer.Ordinal);
         var seedFeed = args.Contains(SeedFeedFlag, StringComparer.Ordinal);
         var developmentAdmin = args.Contains(DevelopmentAdminFlag, StringComparer.Ordinal);
+        var seedRepositories = args.Contains(SeedRepositoriesFlag, StringComparer.Ordinal);
 
         var effectiveEnvironment =
             ReadNonEmpty(getEnvironmentVariable("DOTNET_ENVIRONMENT"))
@@ -33,10 +35,10 @@ internal sealed record StandInOptions(bool UseGitHubStandIn, bool SeedFeed, bool
             Environments.Development,
             StringComparison.OrdinalIgnoreCase);
 
-        if ((useGitHubStandIn || seedFeed || developmentAdmin) && !isDevelopment)
+        if ((useGitHubStandIn || seedFeed || developmentAdmin || seedRepositories) && !isDevelopment)
         {
             throw new InvalidOperationException(
-                "The --github-stand-in, --seed-feed and --dev-admin options can only be used in the Development environment.");
+                "The --github-stand-in, --seed-feed, --seed-repositories and --dev-admin options can only be used in the Development environment.");
         }
 
         if (seedFeed && !useGitHubStandIn)
@@ -49,7 +51,12 @@ internal sealed record StandInOptions(bool UseGitHubStandIn, bool SeedFeed, bool
             throw new InvalidOperationException("The --dev-admin option requires --github-stand-in.");
         }
 
-        return new StandInOptions(useGitHubStandIn, seedFeed, developmentAdmin);
+        if (seedRepositories && !useGitHubStandIn)
+        {
+            throw new InvalidOperationException("The --seed-repositories option requires --github-stand-in.");
+        }
+
+        return new StandInOptions(useGitHubStandIn, seedFeed, developmentAdmin, seedRepositories);
     }
 
     private static string? ReadNonEmpty(string? value) =>

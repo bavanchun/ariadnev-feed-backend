@@ -48,11 +48,24 @@ public sealed class RepositoriesConfigurationTests(PlatformContainers platform) 
     [InlineData("Repositories:GitHub:PointReserve", "5000", "PointReserve")]
     [InlineData("Repositories:GitHub:MaxResponseBytes", "5242881", "MaxResponseBytes")]
     [InlineData("Repositories:ExcludedRepositories:0", "not-a-full-name", "ExcludedRepositories")]
+    [InlineData("Repositories:Archive:MaxFileBytes", "0", "Repositories:Archive")]
+    [InlineData("Repositories:Discovery:Cap", "0", "Repositories:Discovery")]
+    [InlineData("Repositories:Eviction:DisplaceAfterDays", "7", "Repositories:Eviction")]
     public async Task StartupFailsOnAnUnusableSetting(string key, string value, string expected)
     {
         var failure = await StartupFailureAsync("Development", (key, value));
 
         Assert.Contains(expected, failure.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Repositories:Archive:BaseUrl", "https://archive.example.com/")]
+    [InlineData("Repositories:Archive:AllowPrivateAddresses", "true")]
+    public async Task StartupFailsWhenTheArchiveIsRedirectedOutsideDevelopment(string key, string value)
+    {
+        var failure = await StartupFailureAsync("Production", (key, value));
+
+        Assert.Contains(key, failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -64,6 +77,10 @@ public sealed class RepositoriesConfigurationTests(PlatformContainers platform) 
         Assert.Equal("https://api.github.com/", options.GitHub.ApiBaseUrl);
         Assert.Equal(500, options.GitHub.PointReserve);
         Assert.False(options.GitHub.AllowPrivateAddresses);
+        Assert.False(options.Archive.Enabled);
+        Assert.Equal("https://data.gharchive.org/", options.Archive.BaseUrl);
+        Assert.Equal(50_000, options.Discovery.Cap);
+        Assert.Empty(options.ExcludedRepositories);
     }
 
     [Fact]

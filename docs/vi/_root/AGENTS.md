@@ -1,6 +1,6 @@
 ---
 source: AGENTS.md
-source_sha256: d6d4799deca63e6190957715557d5829ced656371a137f0447cfda6e9d4131b8
+source_sha256: b55cc9d370b60599a88efdc9fe57d94d27bd669ea2adc84752368dd05e7b1bc7
 ---
 
 # Backend AriadnevFeed
@@ -23,7 +23,7 @@ Mọi module dùng chung một database PostgreSQL. Mỗi module sở hữu mộ
 | `Ingestion` | `ingestion` | `IngestionDbContext` | Nguồn RSS/Atom đã duyệt (`sources`), mã băm mục đã thấy (`seen_entries`), trình tải HTTP có bộ chặn SSRF (`HttpFeedFetcher`), bộ phân tích syndication, `SourcePollingService` | `Ingestion` |
 | `Feed` | `feed` | `FeedDbContext` | Mô hình đọc hướng sự kiện (`sources`, `items`), handler inbox `FeedEntryDiscoveredProcessor`, truy vấn đọc phân trang keyset (`ListFeedItems`, `GetFeedItem`) | `Api` (`AddFeedModule`), `Ingestion` (`AddFeedModule` + `AddFeedConsumer`) |
 | `Identity` | `identity` | `IdentityDbContext` | Các bảng ASP.NET Core Identity, các bảng OpenIddict, khoá Data Protection (`data_protection_keys`), đăng nhập GitHub qua OpenIddict client, máy chủ OIDC, truy vấn người dùng hiện tại | `Api` (`AddApiIdentity` -> `AddIdentityModule`) |
-| `Repositories` | `repositories` | `RepositoriesDbContext` | Lưu trữ cho bảng xếp hạng tăng trưởng repository: repository được theo dõi, tên cũ, `star_snapshots` phân vùng theo tháng (không có phân vùng mặc định), các lần chạy job, lần xếp hạng, dòng xếp hạng và lần công bố; client GitHub (`GitHubClient`, chỉ được `Ingestion` đăng ký qua `AddRepositoriesGitHubClient`) | `Api`, `Ingestion` (`AddRepositoriesModule`) |
+| `Repositories` | `repositories` | `RepositoriesDbContext` | Lưu trữ cho bảng xếp hạng tăng trưởng repository: repository được theo dõi, tên cũ, `star_snapshots` phân vùng theo tháng (không có phân vùng mặc định), các lần chạy job, lần xếp hạng, dòng xếp hạng và lần công bố; client GitHub (`GitHubClient`, chỉ được `Ingestion` đăng ký qua `AddRepositoriesGitHubClient`); các command khám phá, chụp snapshot hằng ngày và bảo trì cùng kho lưu và trình đọc GH Archive (`AddRepositoriesCollection`, chỉ `Ingestion`) | `Api`, `Ingestion` (`AddRepositoriesModule`) |
 
 Giữ nguyên các ranh giới sau:
 - Ghi thay đổi trạng thái của module và sự kiện outbox trong cùng một transaction (`UnitOfWork`). Consumer ghi mã lần giao vào `platform.inbox_messages` và áp dụng thay đổi dữ liệu trong cùng một transaction.
@@ -38,11 +38,11 @@ Giữ nguyên các ranh giới sau:
   - `src/AriadnevFeed.Infrastructure/Ingestion/IngestionServices.cs` (`AddIngestionModule`)
   - `src/AriadnevFeed.Infrastructure/Feed/FeedServices.cs` (`AddFeedModule`, `AddFeedConsumer`)
   - `src/AriadnevFeed.Infrastructure/Identity/IdentityServices.cs` (`AddIdentityModule`)
-  - `src/AriadnevFeed.Infrastructure/Repositories/RepositoriesServices.cs` (`AddRepositoriesModule`)
+  - `src/AriadnevFeed.Infrastructure/Repositories/RepositoriesServices.cs` (`AddRepositoriesModule`, `AddRepositoriesGitHubClient`, `AddRepositoriesCollection`)
   - `src/AriadnevFeed.Api/Identity/IdentityServiceExtensions.cs` (`AddApiIdentity`, máy chủ/client OpenIddict, xác thực cookie và bearer, bộ kiểm tra khởi động)
 - **Ghép host và ánh xạ endpoint**:
   - `src/AriadnevFeed.Api/Program.cs` gọi `AddPlatform`, `AddFeedModule`, `AddRepositoriesModule`, `AddApiIdentity`, `MapHealthEndpoints`, `MapReadinessEndpoint`, `MapIdentityEndpoints`, `MapFeedEndpoints` và `MapCurrentUserEndpoint`.
-  - `src/AriadnevFeed.Ingestion/IngestionHost.cs` gọi `AddPlatform`, `AddPlatformMessaging`, `AddIngestionModule`, `AddFeedModule`, `AddRepositoriesModule`, `AddFeedConsumer`, `SourcePollingService`, `MapHealthEndpoints`, `MapReadinessEndpoint` và dịch vụ gRPC `StatusService`.
+  - `src/AriadnevFeed.Ingestion/IngestionHost.cs` gọi `AddPlatform`, `AddPlatformMessaging`, `AddIngestionModule`, `AddFeedModule`, `AddRepositoriesModule`, `AddRepositoriesGitHubClient`, `AddRepositoriesCollection`, `AddFeedConsumer`, `SourcePollingService`, `RepositoryCollectionService` (khám phá và chụp số sao hằng ngày), `MapHealthEndpoints`, `MapReadinessEndpoint` và dịch vụ gRPC `StatusService`.
 - **Migration**: mỗi module đặt migration trong `src/AriadnevFeed.Infrastructure/<Module>/Migrations/`. `DatabaseMigrator` tự động tìm mọi `IModuleDbContext` trong `AriadnevFeed.Infrastructure` bằng reflection, chạy migration cho `platform` trước rồi đến các schema còn lại theo thứ tự chữ cái. `tools/check-migrations.sh` kiểm tra thay đổi model chưa tạo migration cho mọi context được tìm thấy.
 
 ## Thêm một context cho module

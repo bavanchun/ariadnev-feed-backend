@@ -13,6 +13,7 @@ internal static class GitHubStandInRepositoryEndpoints
         CancellationToken cancellationToken)
     {
         using var inFlight = state.EnterApiRequest(context.Request);
+        state.GraphQlRequested?.Invoke();
         if (await RefuseAsync(context, state, cancellationToken).ConfigureAwait(false) is { } refusal)
         {
             return refusal;
@@ -35,7 +36,7 @@ internal static class GitHubStandInRepositoryEndpoints
             var nodes = new List<object?>();
             foreach (var id in ids.EnumerateArray().Select(element => element.GetString()))
             {
-                var repository = RepositoryFixtures.All
+                var repository = state.Repositories
                     .FirstOrDefault(candidate => string.Equals(candidate.NodeId, id, StringComparison.Ordinal));
                 if (repository is null)
                 {
@@ -52,7 +53,7 @@ internal static class GitHubStandInRepositoryEndpoints
             for (var index = 0; variables.TryGetProperty(Numbered("o", index), out var owner); index++)
             {
                 var asked = $"{owner.GetString()}/{variables.GetProperty(Numbered("n", index)).GetString()}";
-                var repository = RepositoryFixtures.All.FirstOrDefault(candidate =>
+                var repository = state.Repositories.FirstOrDefault(candidate =>
                     string.Equals(candidate.FullName, asked, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(candidate.PreviousFullName, asked, StringComparison.OrdinalIgnoreCase));
                 var alias = Numbered("r", index);
@@ -85,7 +86,8 @@ internal static class GitHubStandInRepositoryEndpoints
 
         var page = ReadNumber(context.Request.Query["page"], 1);
         var perPage = Math.Clamp(ReadNumber(context.Request.Query["per_page"], 30), 1, 100);
-        var items = RepositoryFixtures.All
+        var found = state.SearchFindsNothing ? [] : state.Repositories;
+        var items = found
             .OrderByDescending(repository => repository.Stars)
             .Skip((page - 1) * perPage)
             .Take(perPage)
@@ -95,7 +97,7 @@ internal static class GitHubStandInRepositoryEndpoints
         WriteRateLimitHeaders(context.Response, "search", state.SearchRemaining, state.RateLimitResetAt);
         return Results.Json(new
         {
-            total_count = RepositoryFixtures.All.Count,
+            total_count = found.Count,
             incomplete_results = false,
             items,
         });

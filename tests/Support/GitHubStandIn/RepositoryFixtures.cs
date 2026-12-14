@@ -15,6 +15,18 @@ public static class RepositoryFixtures
 
     public static StandInRepository Renamed => All.Single(repository => repository.PreviousName is not null);
 
+    /// <summary>
+    /// Made-up daily star counts for the 40 days before today, oldest first, ending just under the current
+    /// count. Each repository grows at its own steady pace, so that rankings over them differ.
+    /// </summary>
+    public static IReadOnlyList<int> StarSeries(StandInRepository repository)
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+        const int days = 40;
+        var pace = 1 + (repository.Forks % 23);
+        return [.. Enumerable.Range(0, days).Select(day => Math.Max(repository.Stars - ((days - day) * pace), 0))];
+    }
+
     private static StandInRepository[] Load()
     {
         using var stream = typeof(RepositoryFixtures).Assembly.GetManifestResourceStream(ResourceName)

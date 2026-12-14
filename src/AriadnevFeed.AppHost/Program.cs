@@ -114,6 +114,11 @@ if (standInOptions.UseGitHubStandIn)
             StandInOptions.DevelopmentAdminGitHubId.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    if (standInOptions.SeedRepositories)
+    {
+        ingestion.WithEnvironment("Repositories__SeedDevelopmentData", "true");
+    }
+
     if (standInOptions.SeedFeed)
     {
         ingestion.WithEnvironment("Ingestion__AllowPrivateAddresses", "true")
