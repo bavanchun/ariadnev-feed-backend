@@ -1,4 +1,5 @@
 using System.Net;
+using AriadnevFeed.Application;
 using AriadnevFeed.Application.Repositories;
 using AriadnevFeed.Infrastructure.Outbound;
 using AriadnevFeed.Infrastructure.Persistence;
@@ -15,6 +16,43 @@ public static class RepositoriesServices
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddModuleDbContext<RepositoriesDbContext>();
+        return services;
+    }
+
+    /// <summary>
+    /// The discovery and snapshot jobs' storage and GH Archive reader, for the Ingestion host only. Needs
+    /// <see cref="AddRepositoriesGitHubClient"/>, which binds the options.
+    /// </summary>
+    public static IServiceCollection AddRepositoriesCollection(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddScoped<IRepositoryStore, RepositoryStore>();
+        services.AddSingleton<IJobRunStore, JobRunStore>();
+        services.AddSingleton<IPartitionMaintenance, PartitionMaintenance>();
+        services.AddScoped<CandidateAdmission>();
+        services.AddCommand<DiscoverFromSearch, DiscoverFromSearchHandler>();
+        services.AddCommand<ImportArchiveCandidates, ImportArchiveCandidatesHandler>();
+        services.AddCommand<RecordSnapshotBatch, RecordSnapshotBatchHandler>();
+        services.AddCommand<MaintainRepositories, MaintainRepositoriesHandler>();
+
+        services.AddHttpClient<IArchiveReader, GhArchiveReader>(client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(provider =>
+            {
+                var settings = provider.GetRequiredService<IOptions<RepositoriesOptions>>().Value.Archive;
+                var allowPrivateAddresses = settings.AllowPrivateAddresses;
+                return new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    ConnectTimeout = settings.ConnectTimeout,
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+                    UseCookies = false,
+                    UseProxy = false,
+                    ConnectCallback = (context, cancellationToken) =>
+                        AddressGuard.ConnectAsync(context, allowPrivateAddresses, cancellationToken),
+                };
+            });
+
         return services;
     }
 

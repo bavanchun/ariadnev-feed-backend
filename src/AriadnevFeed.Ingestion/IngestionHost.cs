@@ -24,8 +24,14 @@ public static class IngestionHost
         builder.Services.AddFeedModule();
         builder.Services.AddRepositoriesModule();
         builder.Services.AddRepositoriesGitHubClient(builder.Configuration);
+        builder.Services.AddRepositoriesCollection();
         builder.Services.AddFeedConsumer();
         builder.Services.AddHostedService<SourcePollingService>();
+#if DEBUG
+        // Registered before the collection service, so the history exists before its first run.
+        DevelopmentRepositorySeeder.Register(builder.Services, builder.Environment, builder.Configuration);
+#endif
+        builder.Services.AddHostedService<RepositoryCollectionService>();
         builder.Services.AddGrpc();
         builder.Services.AddGrpcHealthChecks();
 

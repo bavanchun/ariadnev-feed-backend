@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 0ecad70441057836a0f5d1161574bd6be82c09daaa2d7952568a7a186a168f7f
+source_sha256: 158cdb924f4ce2eb8a249a701809fd8a79692f31451d3d393ea617f5379ab310
 ---
 
 # Backend AriadnevFeed
@@ -161,6 +161,9 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
   - `ariadnevfeed.repositories.github.requests` (counter, tag `api` = `graphql`/`search` và `outcome` = `ok`/`rate_limited`/`failed`).
   - `ariadnevfeed.repositories.github.points_remaining` (gauge): số điểm GraphQL còn lại trong cửa sổ một giờ.
   - `ariadnevfeed.repositories.github.token_expires_in_days` (gauge): chỉ ghi nhận khi GitHub gửi header hạn của token.
+- **Metric thu thập repository** (cùng meter):
+  - `ariadnevfeed.repositories.candidates` (counter, tag `source` = `search`/`archive`, `outcome` = `admitted`/`displaced`/`skipped`, và `reason` khi bị bỏ qua).
+  - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, từ 0 đến 1), `ariadnevfeed.repositories.sweep_duration` (histogram, giây) và `ariadnevfeed.repositories.partition_failures` (counter).
 
 ## Truy cập GitHub API
 
@@ -173,6 +176,18 @@ IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
 ```
 
 Để xoay vòng, tạo token mới trên GitHub, lưu vào đúng tham chiếu vault cũ, triển khai lại, xác nhận `ariadnevfeed.repositories.github.requests` có đếm kết quả `ok`, rồi thu hồi token cũ. [Runbook vận hành](../runbooks/hosting-on-asus.md#xoay-vòng-theo-từng-loại-bí-mật) ghi các bước cho môi trường triển khai.
+
+## Thu thập repository
+
+Khi bật `Repositories:Collection:Enabled`, host Ingestion chạy lần lượt các job dưới đây, mỗi phút kiểm tra một lần. Ngày tính theo UTC. Mỗi lần chạy được giữ chỗ bằng một dòng trong `repositories.job_runs`, nên instance thứ hai không chạy lại; lần chạy thất bại hoặc chưa xong được thử lại sau 15 phút, và lần chạy mà host ngừng báo tin được host khác nhận sau hai giờ.
+
+1. Tạo các phân vùng `star_snapshots` cho tháng này và hai tháng tiếp theo.
+2. Tìm trên GitHub các repository tạo trong 30 ngày qua có ít nhất 50 sao, và có push trong 7 ngày qua với ít nhất 500 sao (`Repositories:Discovery`). Repository fork, đã lưu trữ, bị vô hiệu hóa, mirror hoặc nằm trong danh sách loại trừ không bao giờ được theo dõi, và nhiều nhất `Repositories:Discovery:Cap` (50.000) repository ở trạng thái hoạt động.
+3. Khi bật `Repositories:Archive:Enabled`, từ 01:00, đếm sự kiện watch của ngày hôm trước trong [GH Archive](https://www.gharchive.org/) và nhận các repository có ít nhất 5 sự kiện và 50 sao.
+4. Lưu một số sao và số fork cho mỗi repository đang hoạt động.
+5. Áp dụng danh sách loại trừ, tạm dừng repository tăng chưa tới 10 sao trong 30 ngày sau 60 ngày theo dõi (`Repositories:Eviction`), xóa snapshot của repository đã biến mất 30 ngày, và chỉ giữ ngày thứ Hai trong các tháng cũ hơn 13 tháng.
+
+Compose bật cả việc thu thập lẫn GH Archive; đặt `Repositories__Archive__Enabled=false` để chỉ ngừng đọc GH Archive, hoặc `Repositories__Collection__Enabled=false` để dừng cả năm job.
 
 ## Đăng nhập
 
@@ -193,6 +208,13 @@ aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --g
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
+```
+
+- **Lịch sử repository cho môi trường phát triển (`--seed-repositories`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`, và chỉ được biên dịch vào bản build Debug), theo dõi các repository của máy chủ giả lập và ghi 40 ngày số sao giả lập cho chúng, rồi lượt quét hôm nay nối tiếp. Sau đó các dòng job trong `repositories.job_runs` kết thúc với `succeeded`.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-repositories
 ```
 
 - **Đăng nhập quản trị cho môi trường phát triển (`--dev-admin`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`) để thử và kiểm tra các màn hình quản trị ở máy local. Khi đó trang authorize của máy chủ giả lập hỏi tài khoản nào đăng nhập, `Development member` (GitHub id 900001, login `ariadnev-dev`) hay `Development admin` (900002, `ariadnev-dev-admin`), và API gán vai trò `admin` cho tài khoản quản trị lúc đăng nhập, nên `GET /v1/me` trả `"roles": ["admin"]` cho tài khoản đó. AppHost truyền `Identity__DevelopmentAdminGitHubIds__0` cho API. Mã gán vai trò chỉ được biên dịch vào bản build Debug (image container là bản build Release), chỉ chạy trong `Development`, và chỉ khi endpoint người dùng của máy chủ giả lập được cấu hình; API từ chối khởi động khi `Identity:DevelopmentAdminGitHubIds` được đặt trong bản build Release, ngoài `Development`, hoặc khi không có máy chủ giả lập, và ghi một cảnh báo cho mỗi lần gán vai trò. Vai trò còn lại trong cơ sở dữ liệu local cho tới khi cơ sở dữ liệu được đặt lại.

@@ -1,3 +1,4 @@
+using AriadnevFeed.Application.Repositories;
 using AriadnevFeed.Domain.Repositories;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -15,6 +16,8 @@ internal sealed class RepositoriesOptionsValidator(IHostEnvironment environment)
         ValidateToken(options, errors);
         ValidateLimits(options.GitHub, errors);
         ValidateExclusions(options.ExcludedRepositories, errors);
+        ValidateArchive(options.Archive, errors);
+        ValidateTracking(options.Discovery, options.Eviction, errors);
 
         return errors.Count > 0
             ? ValidateOptionsResult.Fail(errors)
@@ -75,6 +78,52 @@ internal sealed class RepositoriesOptionsValidator(IHostEnvironment environment)
         if (gitHub.MaxResponseBytes is <= 0 or > GitHubOptions.DefaultMaxResponseBytes)
         {
             errors.Add("Repositories:GitHub:MaxResponseBytes must be between 1 byte and 5 MiB.");
+        }
+    }
+
+    private void ValidateArchive(RepositoryArchiveOptions archive, List<string> errors)
+    {
+        var isDevelopment = environment.IsDevelopment();
+        if (archive.AllowPrivateAddresses && !isDevelopment)
+        {
+            errors.Add("Repositories:Archive:AllowPrivateAddresses cannot be enabled outside the Development environment.");
+        }
+
+        if (!isDevelopment && !string.Equals(archive.BaseUrl, RepositoryArchiveOptions.PublicBaseUrl, StringComparison.Ordinal))
+        {
+            errors.Add($"Repositories:Archive:BaseUrl must be '{RepositoryArchiveOptions.PublicBaseUrl}' outside the Development environment.");
+        }
+        else if (!Uri.TryCreate(archive.BaseUrl, UriKind.Absolute, out var uri) ||
+                 (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) &&
+                  !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)))
+        {
+            errors.Add("Repositories:Archive:BaseUrl must be an absolute HTTP or HTTPS URL.");
+        }
+
+        if (archive.MaxFileBytes <= 0 || archive.ConnectTimeout <= TimeSpan.Zero || archive.FileTimeout < archive.ConnectTimeout)
+        {
+            errors.Add("Repositories:Archive needs a positive size limit and a file timeout no shorter than the connect timeout.");
+        }
+    }
+
+    private static void ValidateTracking(DiscoveryCriteria discovery, EvictionRule eviction, List<string> errors)
+    {
+        int[] discoveryValues =
+        [
+            discovery.RecentCreatedWithinDays, discovery.RecentMinimumStars, discovery.EstablishedMinimumStars,
+            discovery.EstablishedPushedWithinDays, discovery.ArchiveMinimumWatchEvents, discovery.ArchiveMinimumStars,
+            discovery.Cap,
+        ];
+        if (discoveryValues.Any(value => value <= 0))
+        {
+            errors.Add("Every Repositories:Discovery number must be greater than zero.");
+        }
+
+        // Displacement and eviction measure a gain, which needs that many days of history.
+        if (eviction.GainWindowDays <= 0 || eviction.PauseBelowGain < 0 ||
+            eviction.DisplaceAfterDays < eviction.GainWindowDays || eviction.PauseAfterDays < eviction.GainWindowDays)
+        {
+            errors.Add("Repositories:Eviction needs a positive gain window that no tracking age is shorter than.");
         }
     }
 

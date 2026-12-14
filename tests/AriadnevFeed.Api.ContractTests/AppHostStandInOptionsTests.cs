@@ -79,6 +79,7 @@ public sealed class AppHostStandInOptionsTests
     [InlineData("Staging", null, "Staging", "--github-stand-in")]
     [InlineData(null, null, "Production", "--github-stand-in")]
     [InlineData("Production", "Development", "Production", "--seed-feed")]
+    [InlineData(null, null, "Production", "--seed-repositories")]
     public void RefusesStandInOutsideDevelopment(
         string? dotnetEnvironment,
         string? aspNetCoreEnvironment,
@@ -166,6 +167,18 @@ public sealed class AppHostStandInOptionsTests
         var error = Assert.Throws<InvalidOperationException>(() =>
             StandInOptions.Resolve(["--seed-feed"], Environments.Development, key => env.GetValueOrDefault(key)));
 
+        Assert.Contains("--github-stand-in", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SeedsRepositoriesOnlyWithTheGitHubStandIn()
+    {
+        var seeded = StandInOptions.Resolve(
+            ["--github-stand-in", "--seed-repositories"], Environments.Development, _ => null);
+        Assert.True(seeded.SeedRepositories);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            StandInOptions.Resolve(["--seed-repositories"], Environments.Development, _ => null));
         Assert.Contains("--github-stand-in", error.Message, StringComparison.Ordinal);
     }
 

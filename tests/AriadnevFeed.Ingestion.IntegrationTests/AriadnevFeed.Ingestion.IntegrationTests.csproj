@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Support/PlatformContainers.cs" Link="PlatformContainers.cs" />
+    <Compile Include="../Support/MutableTimeProvider.cs" Link="MutableTimeProvider.cs" />
     <Content Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/AriadnevFeed.Ingestion/AriadnevFeed.Ingestion.csproj" />
     <ProjectReference Include="../Support/GitHubStandIn/GitHubStandIn.csproj" />
