@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-asus.md
-source_sha256: 38a39010e658491ed8eb5cc436a5bc5195b5795bf68618cd3694191055f34c93
+source_sha256: 26bb68a9efaaac01c2ea8b565bff8f8a7bc3679e45ac1efe1208d7e744f1db6c
 ---
 
 # Vận hành backend trên máy ASUS
@@ -25,17 +25,17 @@ Các tệp định nghĩa Compose nằm trong kho backend dưới `deploy/host/`
 - `deploy/host/projects/production.yaml` và `deploy/host/projects/rehearsal.yaml` — tệp ghi đè theo từng project cho dải mạng cố định, địa chỉ IPv4 tĩnh trên `edge`, CIDR proxy tin cậy và cổng Grafana chỉ nghe trên loopback.
 - `deploy/host/compose.release.yaml` và tệp ghi đè bí mật tùy chọn (cả hai đều nằm trong `.gitignore`) — được `deploy/host/compose-up.sh` sinh ra theo từng lần chạy để ghim `ariadnev-feed-api:<tag>` và `ariadnev-feed-ingestion:<tag>` cũng như bỏ ánh xạ của các bí mật tùy chọn chưa được cấp phát.
 
-Tên Compose project và các mạng IPv4 cố định (tất cả nằm trong dải `172.30.224.0/19`, tắt IPv6):
+Tên Compose project và các mạng IPv4 cố định (tất cả nằm trong dải `10.130.224.0/19`, tắt IPv6):
 
 | Thành phần | Production (`ariadnev-feed`) | Diễn tập (`ariadnev-feed-rehearsal`) | Mục đích |
 |---|---|---|---|
 | Compose project | `ariadnev-feed` | `ariadnev-feed-rehearsal` | Tách biệt container, volume và mạng |
-| Mạng `edge` | `172.30.250.0/24` | `172.30.240.0/24` | Bridge cho `cloudflared` (`.10`) và `api` (`.20`) |
-| Mạng `data` | `172.30.251.0/24` | `172.30.241.0/24` | `internal: true` (không ra Internet): `api`, `ingestion`, `migrate`, `postgres`, `rabbitmq`, `valkey`, `otel-lgtm` |
-| Mạng `egress` | `172.30.252.0/24` | `172.30.242.0/24` | Bridge cho `ingestion` đi lấy nguồn feed bên ngoài |
-| Mạng `ops` | `172.30.253.0/24` | `172.30.243.0/24` | Bridge cho `otel-lgtm` |
+| Mạng `edge` | `10.130.250.0/24` | `10.130.240.0/24` | Bridge cho `cloudflared` (`.10`) và `api` (`.20`) |
+| Mạng `data` | `10.130.251.0/24` | `10.130.241.0/24` | `internal: true` (không ra Internet): `api`, `ingestion`, `migrate`, `postgres`, `rabbitmq`, `valkey`, `otel-lgtm` |
+| Mạng `egress` | `10.130.252.0/24` | `10.130.242.0/24` | Bridge cho `ingestion` đi lấy nguồn feed bên ngoài |
+| Mạng `ops` | `10.130.253.0/24` | `10.130.243.0/24` | Bridge cho `otel-lgtm` |
 | Cổng Grafana | `127.0.0.1:13000` | `127.0.0.1:13100` | Giao diện quan sát chỉ mở trên loopback (không mở cổng nào khác) |
-| Proxy tin cậy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (chỉ tin `cloudflared`) |
+| Proxy tin cậy | `10.130.250.10/32` | `10.130.240.10/32` | `Hosting__TrustedProxyNetworks__0` (chỉ tin `cloudflared`) |
 
 Lưu lượng đi vào qua kết nối outbound của Cloudflare Tunnel trên `cloudflared` (`.10`) rồi đến `api` (`.20:8080`) trên bridge `edge` dùng chung. Grafana được công bố trên loopback của máy chủ. Tường lửa và router không cần mở thêm cổng inbound.
 
@@ -234,7 +234,7 @@ bash deploy/host/deploy-release.sh <tag>
 Khi thực thi, `deploy-release.sh <tag> [--check]` bảo đảm các bước sau:
 
 1. **Khả năng truy tới từ nhánh chính**: tải các tag, xác minh `<tag>` đi tới được từ `origin/main` (từ chối các tag chưa được hợp nhất vào `main`) và xác minh mọi worktree `~/srv/ariadnev-feed/releases/<tag>` hiện có đều sạch tại commit của tag.
-2. **Kiểm tra điều kiện tiên quyết (preflight)**: chạy `deploy/host/preflight.sh` để xác thực Docker daemon và thư mục dữ liệu gốc của nó, dung lượng đĩa trống, RAM khả dụng, khóa deploy, băm thực thi đã cấp quyền (khi `ak` cung cấp), cấu hình nắp máy `logind`, các tiến trình tự ngủ (idle daemon) và trạng thái tiết kiệm pin Wi-Fi. Khi truyền `--check`, `deploy-release.sh` dừng tại đây và in kế hoạch triển khai mà không làm thay đổi thư mục phát hành, tệp trạng thái hay các container đang chạy.
+2. **Kiểm tra điều kiện tiên quyết (preflight)**: chạy `deploy/host/preflight.sh` để xác thực Docker daemon và thư mục dữ liệu gốc của nó, các route của máy chồng lấn `10.130.224.0/19` ngoài các bridge riêng của feed, dung lượng đĩa trống, RAM khả dụng, khóa deploy, băm thực thi đã cấp quyền (khi `ak` cung cấp), cấu hình nắp máy `logind`, các tiến trình tự ngủ (idle daemon) và trạng thái tiết kiệm pin Wi-Fi. Khi truyền `--check`, `deploy-release.sh` dừng tại đây và in kế hoạch triển khai mà không làm thay đổi thư mục phát hành, tệp trạng thái hay các container đang chạy.
 3. **Sao lưu trước triển khai**. Với cơ sở dữ liệu mới, chỉ khởi tạo và chờ PostgreSQL khỏe qua `--ops bootstrap`. Tạo và kiểm chứng bản dump `pre-deploy` cùng checksum trước mọi migration. Triển khai dừng nếu bước sao lưu thất bại.
 4. **Worktree phát hành, migration, chuyển đổi nguyên tử và thiết lập unit**: checkout `<tag>` dưới `umask 022` vào một detached git worktree tại `~/srv/ariadnev-feed/releases/<tag>` (giữ các script và tệp cấu hình mount từ host đọc được bởi UID container không phải root như `postgres`, đồng thời duy trì quyền `0700`/`0600` cho `backups/`, `state/`, `deploy.log` và các tệp ghi đè bí mật), build cục bộ các image `api` và `ingestion`, chạy `--ops migrate` đồng thời ghi kết quả vào `~/srv/ariadnev-feed/state/migration-applied`, chuyển đổi nguyên tử symlink `~/srv/ariadnev-feed/current` rồi cập nhật `state/previous-tag` và `state/deployed-tag`, khởi chạy stack production qua `compose-up.sh`, đợi container khỏe mạnh, cài đặt/cập nhật systemd user unit qua `install-units.sh` và kiểm tra `/v1/health` công khai chỉ khi `~/srv/ariadnev-feed/state/public-enabled` tồn tại (tự động rollback về `previous-tag` nếu bước sau chuyển đổi thất bại).
 5. **Lưu giữ và nhật ký kiểm toán**: giữ lại **3** thư mục phát hành mới nhất dưới `~/srv/ariadnev-feed/releases/` cộng thêm bản phát hành được tham chiếu bởi `state/previous-tag` (không bao giờ xóa đích của `current` đang chạy), và ghi nối thêm một dòng duy nhất vào `~/srv/ariadnev-feed/state/deploy.log`. Việc lưu giữ chỉ xóa worktree phát hành và image có tag của feed, đồng thời giữ nguyên bộ nhớ đệm Docker builder dùng chung.
@@ -280,8 +280,8 @@ Các container production và các timer sao lưu/kiểm tra khôi phục địn
 
 ### Cloudflare Tunnel và định tuyến
 
-- **Tunnel và bí mật trong vault**: production sử dụng Cloudflare Tunnel `ariadnev-feed-asus` chạy trong container `cloudflared` (`172.30.250.10`), xác thực bằng `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`environment: production`, `kind: token`).
-- **Tuyến ứng dụng công khai**: `feed-api.ariadnev.com` → `HTTP` `api:8080` trên mạng `edge` (`172.30.250.0/24`), kèm bản ghi DNS CNAME đi qua proxy Cloudflare.
+- **Tunnel và bí mật trong vault**: production sử dụng Cloudflare Tunnel `ariadnev-feed-asus` chạy trong container `cloudflared` (`10.130.250.10`), xác thực bằng `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`environment: production`, `kind: token`).
+- **Tuyến ứng dụng công khai**: `feed-api.ariadnev.com` → `HTTP` `api:8080` trên mạng `edge` (`10.130.250.0/24`), kèm bản ghi DNS CNAME đi qua proxy Cloudflare.
 - **Quy tắc tại Cloudflare edge**:
   - **Bỏ qua cache**: Cache Rule khớp hostname `feed-api.ariadnev.com` đặt ở chế độ **Bypass cache** (`cf-cache-status: DYNAMIC`).
   - **Bắt buộc HTTPS**: Redirect Rule khớp hostname `feed-api.ariadnev.com` chuyển hướng HTTP sang HTTPS (`301 Moved Permanently`), cùng thiết lập Minimum TLS Version `1.2` trên toàn zone.
@@ -310,7 +310,7 @@ bash deploy/host/tunnel-off.sh
 ## Đăng nhập trên production
 
 - **GitHub OAuth App riêng cho production**: `AriadnevFeed`, Homepage URL `https://feed.ariadnev.com`, Authorization callback URL `https://feed-api.ariadnev.com/v1/connect/github/callback`.
-- **Tham chiếu vault và xoay vòng bí mật**: lưu thông tin xác thực trong `ARIADNEV_PROD_GITHUB_CLIENT_ID` và `ARIADNEV_PROD_GITHUB_CLIENT_SECRET` (`environment: production`), và giữ `ARIADNEV_PROD_WEB_CLIENT_SECRET` đồng bộ với Workers secret (`WEB_CLIENT_SECRET`) của frontend BFF. Khi xoay vòng bí mật GitHub OAuth hoặc `WEB_CLIENT_SECRET`, hãy cập nhật cả ở nhà cung cấp/BFF bên ngoài lẫn `ak`, rồi triển khai lại bằng `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/host/compose-up.sh --project production <tag>`.
+- **Tham chiếu vault và xoay vòng bí mật**: lưu thông tin xác thực trong `ARIADNEV_PROD_GITHUB_CLIENT_ID` và `ARIADNEV_PROD_GITHUB_CLIENT_SECRET` (`environment: production`), và giữ Cloudflare Workers secret `OIDC_CLIENT_SECRET` của frontend BFF đúng bằng giá trị của tham chiếu vault `ARIADNEV_PROD_WEB_CLIENT_SECRET`. Khi xoay vòng bí mật GitHub OAuth hoặc bí mật web client, hãy cập nhật cả ở nhà cung cấp/BFF bên ngoài lẫn `ak`, rồi triển khai lại bằng `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/host/compose-up.sh --project production <tag>`.
 - **Kiểm tra đầu-cuối (`deploy/host/sign-in-check.sh`)**: kiểm tra luồng đăng nhập GitHub trên production tại `https://feed.ariadnev.com` bằng lệnh:
 
 ```bash

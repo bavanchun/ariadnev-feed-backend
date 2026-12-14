@@ -20,17 +20,17 @@ Compose definitions live inside the backend repository under `deploy/host/`:
 - `deploy/host/projects/production.yaml` and `deploy/host/projects/rehearsal.yaml` — per-project overrides for fixed subnets, static `edge` IPv4 addresses, trusted proxy CIDR, and loopback Grafana binding.
 - `deploy/host/compose.release.yaml` and the optional-secret override (both git-ignored) — generated per run by `deploy/host/compose-up.sh` to pin `ariadnev-feed-api:<tag>` and `ariadnev-feed-ingestion:<tag>` and drop mappings for optional secrets that are not provisioned.
 
-Fixed Compose project names and IPv4 networks (all allocated inside `172.30.224.0/19`, IPv6 disabled):
+Fixed Compose project names and IPv4 networks (all allocated inside `10.130.224.0/19`, IPv6 disabled):
 
 | Setting | Production (`ariadnev-feed`) | Rehearsal (`ariadnev-feed-rehearsal`) | Purpose |
 |---|---|---|---|
 | Compose project | `ariadnev-feed` | `ariadnev-feed-rehearsal` | Isolated containers, volumes, and networks |
-| `edge` network | `172.30.250.0/24` | `172.30.240.0/24` | Bridge for `cloudflared` (`.10`) and `api` (`.20`) |
-| `data` network | `172.30.251.0/24` | `172.30.241.0/24` | `internal: true` (no Internet egress): `api`, `ingestion`, `migrate`, `postgres`, `rabbitmq`, `valkey`, `otel-lgtm` |
-| `egress` network | `172.30.252.0/24` | `172.30.242.0/24` | Bridge for `ingestion` outbound feed fetching |
-| `ops` network | `172.30.253.0/24` | `172.30.243.0/24` | Bridge for `otel-lgtm` |
+| `edge` network | `10.130.250.0/24` | `10.130.240.0/24` | Bridge for `cloudflared` (`.10`) and `api` (`.20`) |
+| `data` network | `10.130.251.0/24` | `10.130.241.0/24` | `internal: true` (no Internet egress): `api`, `ingestion`, `migrate`, `postgres`, `rabbitmq`, `valkey`, `otel-lgtm` |
+| `egress` network | `10.130.252.0/24` | `10.130.242.0/24` | Bridge for `ingestion` outbound feed fetching |
+| `ops` network | `10.130.253.0/24` | `10.130.243.0/24` | Bridge for `otel-lgtm` |
 | Grafana port | `127.0.0.1:13000` | `127.0.0.1:13100` | Loopback-only observability UI (no other published ports) |
-| Trusted proxy | `172.30.250.10/32` | `172.30.240.10/32` | `Hosting__TrustedProxyNetworks__0` (`cloudflared` only) |
+| Trusted proxy | `10.130.250.10/32` | `10.130.240.10/32` | `Hosting__TrustedProxyNetworks__0` (`cloudflared` only) |
 
 Traffic enters through the outbound Cloudflare Tunnel on `cloudflared` (`.10`) and reaches `api` (`.20:8080`) on the shared `edge` bridge. Grafana is published on host loopback. The host firewall and router need no new inbound ports.
 
@@ -229,7 +229,7 @@ bash deploy/host/deploy-release.sh <tag>
 On execution, `deploy-release.sh <tag> [--check]` enforces:
 
 1. **Main-line reachability**: fetches tags and verifies `<tag>` is reachable from `origin/main` (refusing tags not merged into `main`) and that any existing `~/srv/ariadnev-feed/releases/<tag>` worktree is clean at the tag commit.
-2. **Preflight checks**: runs `deploy/host/preflight.sh` to validate the Docker daemon and its native data root, free disk space, available RAM, deploy lock, exec grant digests (when exposed by `ak`), `logind` lid-switch policy, idle daemons, and Wi-Fi power-save state. With `--check`, `deploy-release.sh` stops here and prints the planned deployment steps without modifying releases, state markers, or running containers.
+2. **Preflight checks**: runs `deploy/host/preflight.sh` to validate the Docker daemon and its native data root, host routes that overlap `10.130.224.0/19` outside the feed's own bridges, free disk space, available RAM, deploy lock, exec grant digests (when exposed by `ak`), `logind` lid-switch policy, idle daemons, and Wi-Fi power-save state. With `--check`, `deploy-release.sh` stops here and prints the planned deployment steps without modifying releases, state markers, or running containers.
 3. **Pre-deploy backup**. For a fresh database, start only PostgreSQL and wait for health with `--ops bootstrap`. Create and verify a `pre-deploy` dump and checksum before every migration. If the backup fails, deployment stops before migration.
 4. **Release worktree, migration, atomic switch, and unit setup**: checks out `<tag>` under `umask 022` into a detached git worktree at `~/srv/ariadnev-feed/releases/<tag>` (keeping bind-mounted scripts/configs readable by non-root container UIDs such as `postgres` while retaining `0700`/`0600` on `backups/`, `state/`, `deploy.log`, and generated secret overrides), builds the `api` and `ingestion` images locally, runs `--ops migrate` while recording the outcome in `~/srv/ariadnev-feed/state/migration-applied`, switches the `~/srv/ariadnev-feed/current` symlink atomically and updates `state/previous-tag` and `state/deployed-tag`, starts the production stack via `compose-up.sh`, waits for container health, installs/updates user systemd units via `install-units.sh`, and verifies public `/v1/health` only if `~/srv/ariadnev-feed/state/public-enabled` exists (rolling back automatically to `previous-tag` if a post-switch step fails).
 5. **Retention and audit log**: keeps the newest **3** release directories under `~/srv/ariadnev-feed/releases/` plus the release referenced by `state/previous-tag` (never pruning the active `current` target). Retention removes only feed release worktrees and their tagged images and leaves the shared Docker builder cache intact. The deploy appends a single-line record to `~/srv/ariadnev-feed/state/deploy.log`.
@@ -275,8 +275,8 @@ Production containers and scheduled backup/restore timers are supervised by the 
 
 ### Cloudflare Tunnel and routing
 
-- **Tunnel and vault secret**: production uses Cloudflare Tunnel `ariadnev-feed-asus` running inside the `cloudflared` container (`172.30.250.10`), authenticated by `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`environment: production`, `kind: token`).
-- **Published application route**: `feed-api.ariadnev.com` → `HTTP` `api:8080` on the `edge` network (`172.30.250.0/24`), with a proxied Cloudflare DNS CNAME record.
+- **Tunnel and vault secret**: production uses Cloudflare Tunnel `ariadnev-feed-asus` running inside the `cloudflared` container (`10.130.250.10`), authenticated by `ARIADNEV_PROD_CLOUDFLARE_TUNNEL_TOKEN` (`environment: production`, `kind: token`).
+- **Published application route**: `feed-api.ariadnev.com` → `HTTP` `api:8080` on the `edge` network (`10.130.250.0/24`), with a proxied Cloudflare DNS CNAME record.
 - **Cloudflare edge rules**:
   - **Cache bypass**: Cache Rule matching hostname `feed-api.ariadnev.com` set to **Bypass cache** (`cf-cache-status: DYNAMIC`).
   - **HTTPS enforcement**: Redirect Rule matching hostname `feed-api.ariadnev.com` redirecting HTTP to HTTPS (`301 Moved Permanently`), plus zone-wide Minimum TLS Version `1.2`.
@@ -305,7 +305,7 @@ bash deploy/host/tunnel-off.sh
 ## Production sign-in
 
 - **Dedicated production GitHub OAuth App**: `AriadnevFeed`, Homepage URL `https://feed.ariadnev.com`, Authorization callback URL `https://feed-api.ariadnev.com/v1/connect/github/callback`.
-- **Vault references and secret rotation**: store client credentials in `ARIADNEV_PROD_GITHUB_CLIENT_ID` and `ARIADNEV_PROD_GITHUB_CLIENT_SECRET` (`environment: production`), and keep `ARIADNEV_PROD_WEB_CLIENT_SECRET` synchronized with the frontend BFF Workers secret (`WEB_CLIENT_SECRET`). Rotate GitHub OAuth secrets or `WEB_CLIENT_SECRET` in both the external provider/BFF configuration and `ak`, then redeploy with `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/host/compose-up.sh --project production <tag>`.
+- **Vault references and secret rotation**: store client credentials in `ARIADNEV_PROD_GITHUB_CLIENT_ID` and `ARIADNEV_PROD_GITHUB_CLIENT_SECRET` (`environment: production`), and keep the frontend BFF's Cloudflare Workers secret `OIDC_CLIENT_SECRET` set to the value of the vault ref `ARIADNEV_PROD_WEB_CLIENT_SECRET`. Rotate GitHub OAuth secrets or the web client secret in both the external provider/BFF configuration and `ak`, then redeploy with `ARIADNEV_DEPLOY_CONTEXT=release bash deploy/host/compose-up.sh --project production <tag>`.
 - **End-to-end verification (`deploy/host/sign-in-check.sh`)**: verify production GitHub sign-in against `https://feed.ariadnev.com` with:
 
 ```bash

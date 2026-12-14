@@ -40,6 +40,39 @@ check_docker() {
   fi
 }
 
+# The feed's own bridges are the only places a route may use its reserved range.
+check_subnet_overlap() {
+  local routes
+  if ! routes="$(ip -4 -json route show table all 2>/dev/null)"; then
+    printf 'Preflight failed: could not list host routes.\n' >&2
+    exit 1
+  fi
+
+  printf '%s' "$routes" | python3 /dev/fd/3 3<<'PY' || exit 1
+import ipaddress
+import json
+import re
+import sys
+
+reserved = ipaddress.IPv4Network("10.130.224.0/19")
+feed_bridge = re.compile(r"af-(?:prod|reh)-(?:edge|data|egress|ops)")
+
+try:
+    overlaps = []
+    for route in json.load(sys.stdin):
+        destination, device = route["dst"], route.get("dev", "")
+        if destination == "default" or feed_bridge.fullmatch(device):
+            continue
+        if reserved.overlaps(ipaddress.ip_network(destination, strict=False)):
+            overlaps.append(f"{destination} dev {device or '-'}")
+except (AttributeError, KeyError, TypeError, ValueError):
+    sys.exit("Preflight failed: could not read the host route list.")
+
+if overlaps:
+    sys.exit(f"Preflight failed: host routes overlap the feed range {reserved}: {', '.join(overlaps)}")
+PY
+}
+
 check_disk_space() {
   local min_gib="${ARIADNEV_PREFLIGHT_MIN_DISK_GIB:-5}"
   if ! [[ "$min_gib" =~ ^[0-9]+$ ]]; then
@@ -278,6 +311,7 @@ main() {
   fi
 
   check_docker
+  check_subnet_overlap
   check_disk_space
   check_memory
   check_deploy_lock

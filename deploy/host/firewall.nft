@@ -12,10 +12,10 @@ table inet ariadnev_feed {
         type ifname . ipv4_addr
         flags interval
         elements = {
-            "af-prod-edge" . 172.30.250.0/24, "af-prod-data" . 172.30.251.0/24,
-            "af-prod-egress" . 172.30.252.0/24, "af-prod-ops" . 172.30.253.0/24,
-            "af-reh-edge" . 172.30.240.0/24, "af-reh-data" . 172.30.241.0/24,
-            "af-reh-egress" . 172.30.242.0/24, "af-reh-ops" . 172.30.243.0/24
+            "af-prod-edge" . 10.130.250.0/24, "af-prod-data" . 10.130.251.0/24,
+            "af-prod-egress" . 10.130.252.0/24, "af-prod-ops" . 10.130.253.0/24,
+            "af-reh-edge" . 10.130.240.0/24, "af-reh-data" . 10.130.241.0/24,
+            "af-reh-egress" . 10.130.242.0/24, "af-reh-ops" . 10.130.243.0/24
         }
     }
 
@@ -59,20 +59,20 @@ table inet ariadnev_feed {
     chain feed_forward {
         ct status dnat counter drop
         # Same-bridge service traffic when bridge netfilter passes it through this hook.
-        iifname "af-prod-edge" oifname "af-prod-edge" ip daddr 172.30.250.0/24 accept
-        iifname "af-prod-data" oifname "af-prod-data" ip daddr 172.30.251.0/24 accept
-        iifname "af-prod-egress" oifname "af-prod-egress" ip daddr 172.30.252.0/24 accept
-        iifname "af-prod-ops" oifname "af-prod-ops" ip daddr 172.30.253.0/24 accept
-        iifname "af-reh-edge" oifname "af-reh-edge" ip daddr 172.30.240.0/24 accept
-        iifname "af-reh-data" oifname "af-reh-data" ip daddr 172.30.241.0/24 accept
-        iifname "af-reh-egress" oifname "af-reh-egress" ip daddr 172.30.242.0/24 accept
-        iifname "af-reh-ops" oifname "af-reh-ops" ip daddr 172.30.243.0/24 accept
+        iifname "af-prod-edge" oifname "af-prod-edge" ip daddr 10.130.250.0/24 accept
+        iifname "af-prod-data" oifname "af-prod-data" ip daddr 10.130.251.0/24 accept
+        iifname "af-prod-egress" oifname "af-prod-egress" ip daddr 10.130.252.0/24 accept
+        iifname "af-prod-ops" oifname "af-prod-ops" ip daddr 10.130.253.0/24 accept
+        iifname "af-reh-edge" oifname "af-reh-edge" ip daddr 10.130.240.0/24 accept
+        iifname "af-reh-data" oifname "af-reh-data" ip daddr 10.130.241.0/24 accept
+        iifname "af-reh-egress" oifname "af-reh-egress" ip daddr 10.130.242.0/24 accept
+        iifname "af-reh-ops" oifname "af-reh-ops" ip daddr 10.130.243.0/24 accept
         ip daddr @non_public_ipv4 counter drop
         oifname @public_uplinks iifname { "af-prod-edge", "af-prod-egress", "af-reh-edge", "af-reh-egress" } tcp dport 443 counter accept
-        oifname @public_uplinks iifname "af-prod-edge" ip saddr 172.30.250.10 tcp dport 7844 counter accept
-        oifname @public_uplinks iifname "af-prod-edge" ip saddr 172.30.250.10 udp dport 7844 counter accept
-        oifname @public_uplinks iifname "af-reh-edge" ip saddr 172.30.240.10 tcp dport 7844 counter accept
-        oifname @public_uplinks iifname "af-reh-edge" ip saddr 172.30.240.10 udp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-prod-edge" ip saddr 10.130.250.10 tcp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-prod-edge" ip saddr 10.130.250.10 udp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-reh-edge" ip saddr 10.130.240.10 tcp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-reh-edge" ip saddr 10.130.240.10 udp dport 7844 counter accept
         counter drop
     }
 }
