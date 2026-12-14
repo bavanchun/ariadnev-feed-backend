@@ -1,6 +1,7 @@
 using System.Net;
 using AriadnevFeed.Application;
 using AriadnevFeed.Application.Ingestion;
+using AriadnevFeed.Infrastructure.Outbound;
 using AriadnevFeed.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;

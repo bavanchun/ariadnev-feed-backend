@@ -65,10 +65,11 @@ The first ASUS deployment uses empty PostgreSQL and a reviewed tag that contains
 - **Production**: prefix `ARIADNEV_PROD_`, vault environment `production`.
 - **Rehearsal**: prefix `ARIADNEV_REHEARSAL_`, vault environment `development`.
 
-Local AppHost development references (`ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`) are never used by either project. Never print, log, or commit secret values.
+Local AppHost development references (`ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `GITHUB_API_TOKEN`) are never used by either project. Never print, log, or commit secret values.
 
 - **Required suffixes**: `POSTGRES_SUPERUSER_PASSWORD`, `POSTGRES_APP_PASSWORD`, `PLATFORM_CONNECTION_STRING`, `RABBITMQ_PASSWORD`, `BROKER_CONNECTION_STRING`, `VALKEY_PASSWORD`, `VALKEY_CONNECTION_STRING`, `WEB_CLIENT_SECRET`, `IDENTITY_SIGNING_PFX`, `IDENTITY_SIGNING_PFX_PASSWORD`, `IDENTITY_ENCRYPTION_PFX`, `IDENTITY_ENCRYPTION_PFX_PASSWORD`, `DATA_PROTECTION_PFX`, `DATA_PROTECTION_PFX_PASSWORD`.
-- **Optional suffixes**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`.
+- **Optional suffixes**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_API_TOKEN`, `CLOUDFLARE_TUNNEL_TOKEN`.
+- **GitHub API token**: Compose turns repository collection on for `ingestion`, which then refuses to start without the token. Store `<prefix>GITHUB_API_TOKEN` before deploying a release that contains this setting. It is a fine-grained personal access token with read-only access to public repositories and an expiry date, mounted on `ingestion` only.
 - **Certificate rollover slots (present only during rollover)**: `IDENTITY_SIGNING_PFX_PREVIOUS`, `IDENTITY_SIGNING_PFX_PREVIOUS_PASSWORD`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS_PASSWORD`, `DATA_PROTECTION_PFX_PREVIOUS`, `DATA_PROTECTION_PFX_PREVIOUS_PASSWORD`.
 
 Compose injects secrets from `DEPLOY_<suffix>` environment bindings into `/run/secrets/`. Because Docker Compose 5.6.1 rejects `environment:`-sourced secrets when `read_only: true` is set, secret-taking services set `read_only: false` while retaining `no-new-privileges:true` (with `api`, `ingestion`, `migrate`, `valkey`, and `cloudflared` also setting `cap_drop: [ALL]`, `tmpfs: [/tmp]`, and non-root UIDs, while `postgres` and `rabbitmq` drop privileges inside their entrypoints). Both .NET hosts load `/run/secrets/` via `SecretsDirectory=/run/secrets`, and the `rabbitmq` entrypoint writes `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) from `/run/secrets/`.
@@ -87,7 +88,7 @@ bash deploy/host/provision-secrets.sh --prefix ARIADNEV_REHEARSAL_ --environment
 bash deploy/host/provision-secrets.sh --prefix ARIADNEV_PROD_ --environment production
 ```
 
-The script checks existence with `ak secrets get <ref> --json` (metadata only, never `--reveal`), never overwrites existing references, and prints only `<ref> stored` or `<ref> exists`. Store optional external credentials (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`) interactively with `ak secrets set <PREFIX><SUFFIX> --environment <ENV>` at the hidden prompt.
+The script checks existence with `ak secrets get <ref> --json` (metadata only, never `--reveal`), never overwrites existing references, and prints only `<ref> stored` or `<ref> exists`. Store optional external credentials (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_API_TOKEN`, `CLOUDFLARE_TUNNEL_TOKEN`) interactively with `ak secrets set <PREFIX><SUFFIX> --environment <ENV>` at the hidden prompt.
 
 ### Rotation per secret class
 
@@ -124,6 +125,11 @@ Use `--prefix ARIADNEV_PROD_ --environment production --project production` (wit
      (Use `IDENTITY_ENCRYPTION_PFX` or `DATA_PROTECTION_PFX` for the other kinds.)
   2. Redeploy with `compose-up.sh` so running hosts accept both `current` and `previous`. When rolling `IDENTITY_SIGNING_PFX`, confirm `api` stays healthy and `/v1/.well-known/jwks` advertises two signing keys.
   3. Retain the `_PREVIOUS` slot until all tokens/keys issued under the old certificate have expired (14-day refresh-token lifetime for encryption, ID-token plus JWKS cache lifetime for signing, and key rotation/expiry for Data Protection), then delete the `_PREVIOUS` references and redeploy.
+
+- **`GITHUB_API_TOKEN`**:
+  1. Before the current token expires (`ariadnevfeed.repositories.github.token_expires_in_days`, when GitHub reports it), create a new fine-grained token with read-only access to public repositories and an expiry date on the machine account.
+  2. Store it at the hidden prompt with `ak secrets set <PREFIX>GITHUB_API_TOKEN --environment <ENV> --force`, then redeploy with `compose-up.sh`.
+  3. Confirm `ariadnevfeed.repositories.github.requests` counts `ok` outcomes, then revoke the old token in GitHub.
 
 Rotate `WEB_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `CLOUDFLARE_TUNNEL_TOKEN` by updating the corresponding reference in `ak` (alongside the matching external client/provider configuration) and redeploying via `compose-up.sh`.
 

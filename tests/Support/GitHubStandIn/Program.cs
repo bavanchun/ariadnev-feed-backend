@@ -8,6 +8,11 @@ var state = new GitHubStandInState
     OfferAdmin = builder.Configuration.GetValue<bool>("GitHubStandIn:OfferAdmin"),
 };
 
+if (builder.Configuration["GitHubStandIn:ApiToken"] is { Length: > 0 } apiToken)
+{
+    state.ApiToken = apiToken;
+}
+
 var app = builder.Build();
 app.MapGitHubStandIn(state);
 await app.RunAsync().ConfigureAwait(false);

@@ -8,6 +8,7 @@ using AriadnevFeed.Application.Ingestion;
 using AriadnevFeed.Domain.Ingestion;
 using AriadnevFeed.Domain.Platform;
 using AriadnevFeed.Infrastructure.Ingestion;
+using AriadnevFeed.Infrastructure.Outbound;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;

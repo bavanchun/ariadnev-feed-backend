@@ -1,0 +1,795 @@
+[
+  {
+    "nodeId": "R_standin_001",
+    "owner": "standin-works",
+    "name": "harbor",
+    "description": "Stand-in repository harbor for local development.",
+    "language": "TypeScript",
+    "topics": [
+      "database",
+      "web"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 19563,
+    "forks": 881,
+    "createdAt": "2019-02-02T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_002",
+    "owner": "standin-collective",
+    "name": "lantern",
+    "description": "Stand-in repository lantern for local development.",
+    "language": "Go",
+    "topics": [
+      "ai",
+      "cli"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 19126,
+    "forks": 862,
+    "createdAt": "2020-03-03T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_003",
+    "owner": "standin-studio",
+    "name": "quarry",
+    "description": "Stand-in repository quarry for local development.",
+    "language": "Rust",
+    "topics": [
+      "database",
+      "networking"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 18689,
+    "forks": 843,
+    "createdAt": "2021-04-04T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_004",
+    "owner": "standin-labs",
+    "name": "meadow",
+    "description": "Stand-in repository meadow for local development.",
+    "language": "Python",
+    "topics": [
+      "cli",
+      "observability"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 18252,
+    "forks": 824,
+    "createdAt": "2022-05-05T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_005",
+    "owner": "standin-works",
+    "name": "cinder",
+    "description": "Stand-in repository cinder for local development.",
+    "language": null,
+    "topics": [
+      "testing"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": "https://cinder.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 17815,
+    "forks": 805,
+    "createdAt": "2023-06-06T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_006",
+    "owner": "standin-collective",
+    "name": "willow",
+    "description": "Stand-in repository willow for local development.",
+    "language": "Java",
+    "topics": [
+      "ai",
+      "compiler"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 17378,
+    "forks": 786,
+    "createdAt": "2024-07-07T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_007",
+    "owner": "standin-studio",
+    "name": "beacon",
+    "description": "Stand-in repository beacon for local development.",
+    "language": "Kotlin",
+    "topics": [
+      "devtools",
+      "web"
+    ],
+    "licence": null,
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 16941,
+    "forks": 767,
+    "createdAt": "2025-08-08T08:00:00Z",
+    "previousName": "copper"
+  },
+  {
+    "nodeId": "R_standin_008",
+    "owner": "standin-labs",
+    "name": "thistle",
+    "description": "Stand-in repository thistle for local development.",
+    "language": "C#",
+    "topics": [
+      "compiler",
+      "observability"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 16504,
+    "forks": 748,
+    "createdAt": "2018-09-09T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_009",
+    "owner": "standin-works",
+    "name": "granite",
+    "description": null,
+    "language": "TypeScript",
+    "topics": [
+      "devtools",
+      "networking"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 16067,
+    "forks": 729,
+    "createdAt": "2019-10-10T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_010",
+    "owner": "standin-collective",
+    "name": "marlin",
+    "description": "Stand-in repository marlin for local development.",
+    "language": "Go",
+    "topics": [
+      "dotnet"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": "https://marlin.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 15630,
+    "forks": 710,
+    "createdAt": "2020-11-11T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_011",
+    "owner": "standin-studio",
+    "name": "juniper",
+    "description": "Stand-in repository juniper for local development.",
+    "language": "Rust",
+    "topics": [
+      "database",
+      "web"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 15193,
+    "forks": 691,
+    "createdAt": "2021-12-12T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_012",
+    "owner": "standin-labs",
+    "name": "orchard",
+    "description": "Stand-in repository orchard for local development.",
+    "language": "Python",
+    "topics": [
+      "ai",
+      "cli"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 14756,
+    "forks": 672,
+    "createdAt": "2022-01-13T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_013",
+    "owner": "standin-works",
+    "name": "pebble",
+    "description": "Stand-in repository pebble for local development.",
+    "language": null,
+    "topics": [
+      "database",
+      "networking"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": true,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 14319,
+    "forks": 653,
+    "createdAt": "2023-02-14T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_014",
+    "owner": "standin-collective",
+    "name": "sable",
+    "description": "Stand-in repository sable for local development.",
+    "language": "Java",
+    "topics": [
+      "cli",
+      "observability"
+    ],
+    "licence": null,
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 13882,
+    "forks": 634,
+    "createdAt": "2024-03-15T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_015",
+    "owner": "standin-studio",
+    "name": "tundra",
+    "description": "Stand-in repository tundra for local development.",
+    "language": "Kotlin",
+    "topics": [
+      "testing"
+    ],
+    "licence": "MIT",
+    "homepage": "https://tundra.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 13445,
+    "forks": 615,
+    "createdAt": "2025-04-16T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_016",
+    "owner": "standin-labs",
+    "name": "vellum",
+    "description": "Stand-in repository vellum for local development.",
+    "language": "C#",
+    "topics": [
+      "ai",
+      "compiler"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 13008,
+    "forks": 596,
+    "createdAt": "2018-05-17T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_017",
+    "owner": "standin-works",
+    "name": "wren",
+    "description": "Stand-in repository wren for local development.",
+    "language": "TypeScript",
+    "topics": [
+      "devtools",
+      "web"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": true,
+    "disabled": false,
+    "mirror": null,
+    "stars": 12571,
+    "forks": 577,
+    "createdAt": "2019-06-18T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_018",
+    "owner": "standin-collective",
+    "name": "yarrow",
+    "description": null,
+    "language": "Go",
+    "topics": [
+      "compiler",
+      "observability"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 12134,
+    "forks": 558,
+    "createdAt": "2020-07-19T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_019",
+    "owner": "standin-studio",
+    "name": "zephyr",
+    "description": "Stand-in repository zephyr for local development.",
+    "language": "Rust",
+    "topics": [
+      "devtools",
+      "networking"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 11697,
+    "forks": 539,
+    "createdAt": "2021-08-20T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_020",
+    "owner": "standin-labs",
+    "name": "alder",
+    "description": "Stand-in repository alder for local development.",
+    "language": "Python",
+    "topics": [
+      "dotnet"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": "https://alder.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 11260,
+    "forks": 520,
+    "createdAt": "2022-09-21T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_021",
+    "owner": "standin-works",
+    "name": "basalt",
+    "description": "Stand-in repository basalt for local development.",
+    "language": null,
+    "topics": [
+      "database",
+      "web"
+    ],
+    "licence": null,
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 10823,
+    "forks": 501,
+    "createdAt": "2023-10-22T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_022",
+    "owner": "standin-collective",
+    "name": "cobalt",
+    "description": "Stand-in repository cobalt for local development.",
+    "language": "Java",
+    "topics": [
+      "ai",
+      "cli"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 10386,
+    "forks": 482,
+    "createdAt": "2024-11-23T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_023",
+    "owner": "standin-studio",
+    "name": "delta",
+    "description": "Stand-in repository delta for local development.",
+    "language": "Kotlin",
+    "topics": [
+      "database",
+      "networking"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 9949,
+    "forks": 463,
+    "createdAt": "2025-12-24T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_024",
+    "owner": "standin-labs",
+    "name": "ember",
+    "description": "Stand-in repository ember for local development.",
+    "language": "C#",
+    "topics": [
+      "cli",
+      "observability"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 9512,
+    "forks": 444,
+    "createdAt": "2018-01-25T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_025",
+    "owner": "standin-works",
+    "name": "fjord",
+    "description": "Stand-in repository fjord for local development.",
+    "language": "TypeScript",
+    "topics": [
+      "testing"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": "https://fjord.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 9075,
+    "forks": 425,
+    "createdAt": "2019-02-26T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_026",
+    "owner": "standin-collective",
+    "name": "glacier",
+    "description": "Stand-in repository glacier for local development.",
+    "language": "Go",
+    "topics": [
+      "ai",
+      "compiler"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 8638,
+    "forks": 406,
+    "createdAt": "2020-03-27T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_027",
+    "owner": "standin-studio",
+    "name": "heron",
+    "description": null,
+    "language": "Rust",
+    "topics": [
+      "devtools",
+      "web"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 8201,
+    "forks": 387,
+    "createdAt": "2021-04-01T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_028",
+    "owner": "standin-labs",
+    "name": "inlet",
+    "description": "Stand-in repository inlet for local development.",
+    "language": "Python",
+    "topics": [
+      "compiler",
+      "observability"
+    ],
+    "licence": null,
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 7764,
+    "forks": 368,
+    "createdAt": "2022-05-02T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_029",
+    "owner": "standin-works",
+    "name": "jasper",
+    "description": "Stand-in repository jasper for local development.",
+    "language": null,
+    "topics": [
+      "devtools",
+      "networking"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 7327,
+    "forks": 349,
+    "createdAt": "2023-06-03T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_030",
+    "owner": "standin-collective",
+    "name": "kestrel",
+    "description": "Stand-in repository kestrel for local development.",
+    "language": "Java",
+    "topics": [
+      "dotnet"
+    ],
+    "licence": "MIT",
+    "homepage": "https://kestrel.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 6890,
+    "forks": 330,
+    "createdAt": "2024-07-04T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_031",
+    "owner": "standin-studio",
+    "name": "lichen",
+    "description": "Stand-in repository lichen for local development.",
+    "language": "Kotlin",
+    "topics": [
+      "database",
+      "web"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 6453,
+    "forks": 311,
+    "createdAt": "2025-08-05T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_032",
+    "owner": "standin-labs",
+    "name": "mistral",
+    "description": "Stand-in repository mistral for local development.",
+    "language": "C#",
+    "topics": [
+      "ai",
+      "cli"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 6016,
+    "forks": 292,
+    "createdAt": "2018-09-06T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_033",
+    "owner": "standin-works",
+    "name": "nimbus",
+    "description": "Stand-in repository nimbus for local development.",
+    "language": "TypeScript",
+    "topics": [
+      "database",
+      "networking"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 5579,
+    "forks": 273,
+    "createdAt": "2019-10-07T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_034",
+    "owner": "standin-collective",
+    "name": "onyx",
+    "description": "Stand-in repository onyx for local development.",
+    "language": "Go",
+    "topics": [
+      "cli",
+      "observability"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 5142,
+    "forks": 254,
+    "createdAt": "2020-11-08T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_035",
+    "owner": "standin-studio",
+    "name": "prairie",
+    "description": "Stand-in repository prairie for local development.",
+    "language": "Rust",
+    "topics": [
+      "testing"
+    ],
+    "licence": null,
+    "homepage": "https://prairie.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 4705,
+    "forks": 235,
+    "createdAt": "2021-12-09T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_036",
+    "owner": "standin-labs",
+    "name": "quill",
+    "description": null,
+    "language": "Python",
+    "topics": [
+      "ai",
+      "compiler"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 4268,
+    "forks": 216,
+    "createdAt": "2022-01-10T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_037",
+    "owner": "standin-works",
+    "name": "reef",
+    "description": "Stand-in repository reef for local development.",
+    "language": null,
+    "topics": [
+      "devtools",
+      "web"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 3831,
+    "forks": 197,
+    "createdAt": "2023-02-11T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_038",
+    "owner": "standin-collective",
+    "name": "sierra",
+    "description": "Stand-in repository sierra for local development.",
+    "language": "Java",
+    "topics": [
+      "compiler",
+      "observability"
+    ],
+    "licence": "BSD-3-Clause",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 3394,
+    "forks": 178,
+    "createdAt": "2024-03-12T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_039",
+    "owner": "standin-studio",
+    "name": "tarn",
+    "description": "Stand-in repository tarn for local development.",
+    "language": "Kotlin",
+    "topics": [
+      "devtools",
+      "networking"
+    ],
+    "licence": "MIT",
+    "homepage": null,
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 2957,
+    "forks": 159,
+    "createdAt": "2025-04-13T08:00:00Z"
+  },
+  {
+    "nodeId": "R_standin_040",
+    "owner": "standin-labs",
+    "name": "umber",
+    "description": "Stand-in repository umber for local development.",
+    "language": "C#",
+    "topics": [
+      "dotnet"
+    ],
+    "licence": "Apache-2.0",
+    "homepage": "https://umber.example.com/",
+    "fork": false,
+    "archived": false,
+    "disabled": false,
+    "mirror": null,
+    "stars": 2520,
+    "forks": 140,
+    "createdAt": "2018-05-14T08:00:00Z"
+  }
+]

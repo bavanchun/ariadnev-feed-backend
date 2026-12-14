@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/AriadnevFeed.Application/AriadnevFeed.Application.csproj" />
+    <ProjectReference Include="../../src/AriadnevFeed.Infrastructure/AriadnevFeed.Infrastructure.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
