@@ -78,7 +78,7 @@ docker build --target api -t ariadnev-feed-api:local --build-arg REVISION="$(git
 docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
 ```
 
-- **Base image pins**: build and runtime stages pin exact MCR manifest-list digests (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` for build/publish and `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` for runtime). Update image pins by hand rather than automated dependency PRs: query the MCR OCI index digest with `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, update [Dockerfile](Dockerfile) (plus deploy manifests and the workspace dependency table), and verify locally.
+- **Base image pins**: build and runtime stages pin exact MCR manifest-list digests (`mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd` for build/publish and `mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled-extra@sha256:ec3eec864c197dc642d95cb0c5439cf4c8b8b2d12a1de3d93438580f3dace63e` for runtime). Update image pins by hand rather than automated dependency PRs: query the MCR OCI index digest with `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, update [Dockerfile](Dockerfile) (plus deploy manifests and the workspace dependency table), and verify locally.
 - **Runtime user and health probe**: both targets run as the non-root `$APP_UID` (`1654`) user with no `HEALTHCHECK` instruction in [Dockerfile](Dockerfile) (Compose defines per-service healthchecks). Both host binaries support `--health-probe http://localhost:<port>/v1/health/ready`, exiting `0` on `200`, `1` on unhealthy or connection failure, and `2` on non-loopback or invalid probe URLs.
 
 ## Deploy
@@ -244,7 +244,7 @@ NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.p
 
 | Standalone dependency | Version | Licence |
 |---|---|---|
-| .NET SDK | 10.0.404, pinned in global.json | MIT |
+| .NET SDK | 10.0.405, pinned in global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
 | dotnet-ef | 10.0.16 | MIT |
 | PostgreSQL with pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |
