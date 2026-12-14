@@ -6,6 +6,8 @@ ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled
 
 [Service]
 Type=oneshot
+Environment=DOCKER_CONTEXT=default
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
 RemainAfterExit=yes
 ExecStartPre=/usr/bin/systemctl is-active --quiet ariadnev-feed-firewall.service
 ExecStart=/usr/bin/docker compose -p ariadnev-feed start cloudflared

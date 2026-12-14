@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
 SRV="${ARIADNEV_SRV_ROOT:-${HOME}/srv/ariadnev-feed}"
 
 usage() {

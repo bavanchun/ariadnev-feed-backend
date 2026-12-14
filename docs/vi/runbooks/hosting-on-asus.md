@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-asus.md
-source_sha256: 8564fd2a15e5454b2af99afe7e6a89422d7ae5c8852975aa8f07fae21138435e
+source_sha256: 38a39010e658491ed8eb5cc436a5bc5195b5795bf68618cd3694191055f34c93
 ---
 
 # Vận hành backend trên máy ASUS
@@ -51,6 +51,7 @@ Lần triển khai đầu tiên trên ASUS dùng PostgreSQL rỗng và tag đã 
 
 ## Quy tắc an toàn
 
+- **Chỉ dùng Docker engine gốc (native)**: máy này còn chạy một engine thứ hai, và đó là engine mà Docker context cùng buildx builder mặc định của môi trường đang chọn. `deploy/host/lib.sh` và các user unit có chạy Docker ghim `DOCKER_CONTEXT=default` cùng socket gốc `unix:///var/run/docker.sock`; các script còn ghim `BUILDX_BUILDER=default`. Preflight từ chối mọi thư mục dữ liệu khác `/var/lib/docker`. Trước khi chạy tay một lệnh `docker` cho feed, đặt `DOCKER_CONTEXT=default DOCKER_HOST=unix:///var/run/docker.sock BUILDX_BUILDER=default` cho lệnh đó. Không đổi Docker context toàn cục.
 - **Dành riêng tên `ariadnev-feed` cho tự động hóa phát hành production**: chỉ `deploy-release.sh`, `rollback.sh`, `tunnel-on.sh`, `tunnel-off.sh` và các systemd user unit của production (`ariadnev-feed.service`, `ariadnev-feed-tunnel.service`) được phép dùng tên project `ariadnev-feed`. Mọi lần chạy thử nghiệm, diễn tập hoặc kiểm tra phải luôn dùng tên project khác như `ariadnev-feed-rehearsal` hoặc `ariadnev-feed-test`.
 - **Không bao giờ gỡ bỏ hoặc dọn sạch production**: không bao giờ chạy `docker compose down`, `docker volume rm`, `docker volume prune`, `docker system prune` hay `docker image prune -a` đối với `ariadnev-feed`. Không có script nào dưới `deploy/host/` thực thi `down`, xóa volume hay prune trên production.
 - **Giữ nguyên các chốt chặn tháo dỡ và ngữ cảnh trong `deploy/host/lib.sh`**:
@@ -233,7 +234,7 @@ bash deploy/host/deploy-release.sh <tag>
 Khi thực thi, `deploy-release.sh <tag> [--check]` bảo đảm các bước sau:
 
 1. **Khả năng truy tới từ nhánh chính**: tải các tag, xác minh `<tag>` đi tới được từ `origin/main` (từ chối các tag chưa được hợp nhất vào `main`) và xác minh mọi worktree `~/srv/ariadnev-feed/releases/<tag>` hiện có đều sạch tại commit của tag.
-2. **Kiểm tra điều kiện tiên quyết (preflight)**: chạy `deploy/host/preflight.sh` để xác thực Docker daemon, dung lượng đĩa trống, RAM khả dụng, khóa deploy, băm thực thi đã cấp quyền (khi `ak` cung cấp), cấu hình nắp máy `logind`, các tiến trình tự ngủ (idle daemon) và trạng thái tiết kiệm pin Wi-Fi. Khi truyền `--check`, `deploy-release.sh` dừng tại đây và in kế hoạch triển khai mà không làm thay đổi thư mục phát hành, tệp trạng thái hay các container đang chạy.
+2. **Kiểm tra điều kiện tiên quyết (preflight)**: chạy `deploy/host/preflight.sh` để xác thực Docker daemon và thư mục dữ liệu gốc của nó, dung lượng đĩa trống, RAM khả dụng, khóa deploy, băm thực thi đã cấp quyền (khi `ak` cung cấp), cấu hình nắp máy `logind`, các tiến trình tự ngủ (idle daemon) và trạng thái tiết kiệm pin Wi-Fi. Khi truyền `--check`, `deploy-release.sh` dừng tại đây và in kế hoạch triển khai mà không làm thay đổi thư mục phát hành, tệp trạng thái hay các container đang chạy.
 3. **Sao lưu trước triển khai**. Với cơ sở dữ liệu mới, chỉ khởi tạo và chờ PostgreSQL khỏe qua `--ops bootstrap`. Tạo và kiểm chứng bản dump `pre-deploy` cùng checksum trước mọi migration. Triển khai dừng nếu bước sao lưu thất bại.
 4. **Worktree phát hành, migration, chuyển đổi nguyên tử và thiết lập unit**: checkout `<tag>` dưới `umask 022` vào một detached git worktree tại `~/srv/ariadnev-feed/releases/<tag>` (giữ các script và tệp cấu hình mount từ host đọc được bởi UID container không phải root như `postgres`, đồng thời duy trì quyền `0700`/`0600` cho `backups/`, `state/`, `deploy.log` và các tệp ghi đè bí mật), build cục bộ các image `api` và `ingestion`, chạy `--ops migrate` đồng thời ghi kết quả vào `~/srv/ariadnev-feed/state/migration-applied`, chuyển đổi nguyên tử symlink `~/srv/ariadnev-feed/current` rồi cập nhật `state/previous-tag` và `state/deployed-tag`, khởi chạy stack production qua `compose-up.sh`, đợi container khỏe mạnh, cài đặt/cập nhật systemd user unit qua `install-units.sh` và kiểm tra `/v1/health` công khai chỉ khi `~/srv/ariadnev-feed/state/public-enabled` tồn tại (tự động rollback về `previous-tag` nếu bước sau chuyển đổi thất bại).
 5. **Lưu giữ và nhật ký kiểm toán**: giữ lại **3** thư mục phát hành mới nhất dưới `~/srv/ariadnev-feed/releases/` cộng thêm bản phát hành được tham chiếu bởi `state/previous-tag` (không bao giờ xóa đích của `current` đang chạy), và ghi nối thêm một dòng duy nhất vào `~/srv/ariadnev-feed/state/deploy.log`. Việc lưu giữ chỉ xóa worktree phát hành và image có tag của feed, đồng thời giữ nguyên bộ nhớ đệm Docker builder dùng chung.

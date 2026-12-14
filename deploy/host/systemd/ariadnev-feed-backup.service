@@ -4,4 +4,6 @@ After=docker.service
 
 [Service]
 Type=oneshot
+Environment=DOCKER_CONTEXT=default
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
 ExecStart=%h/srv/ariadnev-feed/current/deploy/host/backup.sh --project ariadnev-feed --reason nightly
