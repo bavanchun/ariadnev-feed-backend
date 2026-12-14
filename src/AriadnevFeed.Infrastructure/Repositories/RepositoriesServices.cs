@@ -20,7 +20,7 @@ public static class RepositoriesServices
     }
 
     /// <summary>
-    /// The discovery and snapshot jobs' storage and GH Archive reader, for the Ingestion host only. Needs
+    /// The discovery, snapshot and ranking jobs' storage and GH Archive reader, for the Ingestion host only. Needs
     /// <see cref="AddRepositoriesGitHubClient"/>, which binds the options.
     /// </summary>
     public static IServiceCollection AddRepositoriesCollection(this IServiceCollection services)
@@ -28,6 +28,7 @@ public static class RepositoriesServices
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddScoped<IRepositoryStore, RepositoryStore>();
+        services.AddScoped<IRankingStore, RankingStore>();
         services.AddSingleton<IJobRunStore, JobRunStore>();
         services.AddSingleton<IPartitionMaintenance, PartitionMaintenance>();
         services.AddScoped<CandidateAdmission>();
@@ -35,6 +36,7 @@ public static class RepositoriesServices
         services.AddCommand<ImportArchiveCandidates, ImportArchiveCandidatesHandler>();
         services.AddCommand<RecordSnapshotBatch, RecordSnapshotBatchHandler>();
         services.AddCommand<MaintainRepositories, MaintainRepositoriesHandler>();
+        services.AddCommand<ComputeRankings, ComputeRankingsHandler>();
 
         services.AddHttpClient<IArchiveReader, GhArchiveReader>(client => client.Timeout = Timeout.InfiniteTimeSpan)
             .ConfigurePrimaryHttpMessageHandler(provider =>

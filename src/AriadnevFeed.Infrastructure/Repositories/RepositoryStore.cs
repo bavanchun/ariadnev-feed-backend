@@ -118,7 +118,10 @@ internal sealed class RepositoryStore(RepositoriesDbContext database) : IReposit
                  SELECT r.id AS "Id",
                         r.first_tracked_on AS "FirstTrackedOn",
                         r.stars - baseline.stars AS "Gain",
-                        EXISTS (SELECT 1 FROM repositories.ranking_entries e WHERE e.repository_id = r.id) AS "Ranked"
+                        EXISTS (
+                            SELECT 1 FROM repositories.ranking_entries e
+                            JOIN repositories.ranking_runs n ON n.id = e.run_id
+                            WHERE e.repository_id = r.id AND n.as_of >= {baselineOnOrBefore}) AS "Ranked"
                  FROM repositories.repositories r
                  LEFT JOIN LATERAL (
                      SELECT s.stars FROM repositories.star_snapshots s

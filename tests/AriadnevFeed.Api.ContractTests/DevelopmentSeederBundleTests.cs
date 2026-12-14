@@ -32,6 +32,19 @@ public sealed class DevelopmentSeederBundleTests
     }
 
     [Fact]
+    public void TheNextDayRouteExistsInDebugBuildsOnly()
+    {
+        const string Route = "development/repositories/next-day";
+        var users = Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(static path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(static path => File.ReadAllText(path).Contains(Route, StringComparison.Ordinal))
+            .ToArray();
+
+        // Only the seeder names the route, and the seeder is compiled into Debug builds only.
+        Assert.Equal([SeederTypeName + ".cs"], users.Select(Path.GetFileName), StringComparer.Ordinal);
+    }
+
+    [Fact]
     public void TheDeployBundleNeverAsksForSeededData()
     {
         var files = Directory.EnumerateFiles(Path.Combine(Root, "deploy"), "*", SearchOption.AllDirectories).ToArray();

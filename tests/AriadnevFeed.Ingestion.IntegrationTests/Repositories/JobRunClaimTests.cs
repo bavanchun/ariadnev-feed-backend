@@ -32,10 +32,10 @@ public sealed class JobRunClaimTests(PlatformContainers platform) : IClassFixtur
         await using var second = await CollectionHarness.CreateAsync(platform, empty: false);
 
         await Task.WhenAll(first.RunAsync(), second.RunAsync());
-        // Housekeeping waits for the sweep, so the host that skipped the sweep may not have reached it.
+        // Housekeeping and ranking wait for the sweep, so the host that skipped the sweep may not have reached them.
         await first.RunAsync();
 
-        Assert.Equal("4", await first.ScalarAsync("SELECT count(*) FROM repositories.job_runs"));
+        Assert.Equal("5", await first.ScalarAsync("SELECT count(*) FROM repositories.job_runs"));
         // One host did the searching and one the sweep: two search queries, one GraphQL batch.
         Assert.Equal(3, first.StandIn.State.ApiRequests.Count + second.StandIn.State.ApiRequests.Count);
     }

@@ -20,7 +20,7 @@ public sealed class SnapshotSweepIntegrationTests(PlatformContainers platform) :
         await harness.RunAsync();
 
         Assert.Equal(
-            ["discover-search", "ensure-partitions", "housekeeping", "snapshot-sweep"],
+            ["discover-search", "ensure-partitions", "housekeeping", "rank", "snapshot-sweep"],
             await harness.ReadAsync("SELECT job FROM repositories.job_runs WHERE outcome = 'succeeded' ORDER BY job"));
         Assert.Equal(Text(expected), await harness.ScalarAsync("SELECT count(*) FROM repositories.star_snapshots"));
         Assert.Equal(

@@ -38,10 +38,23 @@ public static class RepositoriesTelemetry
     public static readonly Counter<long> PartitionFailures =
         Meter.CreateCounter<long>("ariadnevfeed.repositories.partition_failures");
 
+    public static readonly Counter<long> RankingsPublished =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.rankings_published");
+
+    public static readonly Gauge<int> RankingEligible =
+        Meter.CreateGauge<int>("ariadnevfeed.repositories.ranking_eligible");
+
+    public static readonly Gauge<double> LastPublicationAge =
+        Meter.CreateGauge<double>("ariadnevfeed.repositories.last_publication_age", unit: "s");
+
+    public static readonly Counter<long> RankingsLate =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.rankings_late");
+
     public const string DiscoverSpan = "discover repositories";
     public const string ArchiveSpan = "import gh archive";
     public const string SweepSpan = "collect star snapshots";
     public const string MaintainSpan = "maintain repositories";
+    public const string RankingSpan = "compute rankings";
     public const string RunKeyAttribute = "ariadnevfeed.job.run_key";
     public const string OutcomeAttribute = "ariadnevfeed.job.outcome";
 
