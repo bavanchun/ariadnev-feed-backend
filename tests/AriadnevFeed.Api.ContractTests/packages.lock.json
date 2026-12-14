@@ -1008,7 +1008,7 @@
       "ariadnevfeed.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "AngleSharp": "[1.10.5, )",
+          "AngleSharp": "[1.11.1, )",
           "AriadnevFeed.Application": "[1.0.0, )",
           "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.AspNetCore.Identity.EntityFrameworkCore": "[10.0.16, )",
@@ -1035,9 +1035,9 @@
       },
       "AngleSharp": {
         "type": "CentralTransitive",
-        "requested": "[1.10.5, )",
-        "resolved": "1.10.5",
-        "contentHash": "+XcQgYnOCjizDLpBImAscxgyje0ypUdWXvP+TDEVowygb50J6frELXN3YD2SjOR/BuJInWUr6tFUwl9WN1l31w=="
+        "requested": "[1.11.1, )",
+        "resolved": "1.11.1",
+        "contentHash": "BskcFc5NYE33WUoUQyL3xOimeaWRlkV7pSdEfgVal20l9qoS/L1dwDBxug9nGVzWk7FF68HPtHWD6XgjrK1x3w=="
       },
       "Google.Protobuf": {
         "type": "CentralTransitive",
