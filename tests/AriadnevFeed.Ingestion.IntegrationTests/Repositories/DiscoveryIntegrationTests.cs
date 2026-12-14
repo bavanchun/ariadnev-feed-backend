@@ -1,3 +1,4 @@
+using System.Globalization;
 using AriadnevFeed.Tests.Support;
 using Xunit;
 
@@ -26,8 +27,152 @@ public sealed class DiscoveryIntegrationTests(PlatformContainers platform) : ICl
         await harness.RunAsync();
 
         Assert.Equal(
-            ["test-owner/project-1 search"],
-            await harness.ReadAsync("SELECT full_name_key || ' ' || discovered_via FROM repositories.repositories"));
+            ["test-owner/project-1 search active", "test-owner/project-6 search excluded"],
+            await harness.ReadAsync(
+                "SELECT full_name_key || ' ' || discovered_via || ' ' || state FROM repositories.repositories ORDER BY full_name_key"));
+    }
+
+    [Fact]
+    public async Task APausedRepositoryThatGrowsAgainIsCollectedAgainWithItsHistory()
+    {
+        const string Identity = "SELECT id::text || ' ' || first_tracked_on::text FROM repositories.repositories";
+        var repository = CollectionHarness.Repository(1);
+        await using var harness = await CollectionHarness.CreateAsync(platform, repositories: [repository]);
+        await harness.RunAsync();
+        await harness.PauseAsync("project-1");
+        var before = await harness.ScalarAsync(Identity);
+
+        harness.StandIn.State.Repositories = [repository with { Stars = 1010 }];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal("active", await harness.ScalarAsync("SELECT state FROM repositories.repositories"));
+        Assert.Equal(before, await harness.ScalarAsync(Identity));
+        Assert.Equal(
+            ["1000", "1010"],
+            await harness.ReadAsync("SELECT stars FROM repositories.star_snapshots ORDER BY snapshot_date"));
+        Assert.Equal(
+            harness.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            await harness.ScalarAsync("SELECT max(snapshot_date)::text FROM repositories.star_snapshots"));
+    }
+
+    [Fact]
+    public async Task APausedRepositoryThatHasNotGrownEnoughStaysPaused()
+    {
+        var repository = CollectionHarness.Repository(1);
+        await using var harness = await CollectionHarness.CreateAsync(platform, repositories: [repository]);
+        await harness.RunAsync();
+        await harness.PauseAsync("project-1");
+
+        harness.StandIn.State.Repositories = [repository with { Stars = 1009 }];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal("paused", await harness.ScalarAsync("SELECT state FROM repositories.repositories"));
+    }
+
+    [Fact]
+    public async Task AtTheCapAReturningRepositoryTakesThePlaceOfTheSlowestGrowing()
+    {
+        var first = CollectionHarness.Repository(1);
+        var second = CollectionHarness.Repository(2);
+        var third = CollectionHarness.Repository(3);
+        await using var harness = await CollectionHarness.CreateAsync(
+            platform,
+            new Dictionary<string, string?>(StringComparer.Ordinal) { ["Repositories:Discovery:Cap"] = "2" },
+            [first, second]);
+        await harness.RunAsync();
+        await harness.PauseAsync("project-1");
+        harness.StandIn.State.Repositories = [second, third];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+        await harness.ExecuteAsync(
+            "UPDATE repositories.repositories SET first_tracked_on = current_date - 40 WHERE state = 'active'");
+        // Repository 2 gained 500 stars in the last 30 days, repository 3 none.
+        await InsertBaselinesAsync(harness);
+
+        harness.StandIn.State.Repositories = [first with { Stars = 1010 }, second, third];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal(
+            ["project-1 active", "project-2 active", "project-3 paused"],
+            await harness.ReadAsync("SELECT name || ' ' || state FROM repositories.repositories ORDER BY name"));
+    }
+
+    [Fact]
+    public async Task AReturningRepositoryIsSkippedWhenNothingCanGiveUpItsPlace()
+    {
+        var first = CollectionHarness.Repository(1);
+        var second = CollectionHarness.Repository(2);
+        await using var harness = await CollectionHarness.CreateAsync(
+            platform,
+            new Dictionary<string, string?>(StringComparer.Ordinal) { ["Repositories:Discovery:Cap"] = "1" },
+            [first]);
+        await harness.RunAsync();
+        await harness.PauseAsync("project-1");
+        harness.StandIn.State.Repositories = [second];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        harness.StandIn.State.Repositories = [first with { Stars = 1010 }, second];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal(
+            ["project-1 paused", "project-2 active"],
+            await harness.ReadAsync("SELECT name || ' ' || state FROM repositories.repositories ORDER BY name"));
+    }
+
+    [Fact]
+    public async Task AListedRepositoryStaysExcludedAfterItIsRenamedAndTakesNoPlace()
+    {
+        var listed = CollectionHarness.Repository(1, stars: 2000);
+        var other = CollectionHarness.Repository(2);
+        await using var harness = await CollectionHarness.CreateAsync(
+            platform,
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["Repositories:Discovery:Cap"] = "1",
+                ["Repositories:ExcludedRepositories:0"] = "test-owner/project-1",
+            },
+            [listed, other]);
+        await harness.RunAsync();
+
+        harness.StandIn.State.Repositories = [listed with { Name = "renamed", PreviousName = "project-1" }, other];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal(
+            ["R_test_1 excluded", "R_test_2 active"],
+            await harness.ReadAsync(
+                "SELECT github_node_id || ' ' || state FROM repositories.repositories ORDER BY github_node_id"));
+    }
+
+    [Fact]
+    public async Task APausedRepositoryThatIsListedNeverResumesEvenUnderANewName()
+    {
+        var repository = CollectionHarness.Repository(1);
+        await using var before = await CollectionHarness.CreateAsync(platform, repositories: [repository]);
+        await before.RunAsync();
+        await before.PauseAsync("project-1");
+        await using var after = await CollectionHarness.CreateAsync(
+            platform,
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["Repositories:ExcludedRepositories:0"] = "test-owner/project-1",
+            },
+            [repository],
+            empty: false);
+        after.Clock.Advance(TimeSpan.FromDays(1));
+        await after.RunAsync();
+
+        after.StandIn.State.Repositories =
+            [repository with { Name = "renamed", PreviousName = "project-1", Stars = 2000 }];
+        after.Clock.Advance(TimeSpan.FromDays(1));
+        await after.RunAsync();
+
+        Assert.Equal("excluded", await after.ScalarAsync("SELECT state FROM repositories.repositories"));
     }
 
     [Fact]

@@ -22,6 +22,13 @@ public sealed class EvictionRuleTests
         Assert.Equal(expected, new EvictionRule().ShouldPause(standing, Today));
     }
 
+    [Theory]
+    [InlineData(109, false)]
+    [InlineData(110, true)]
+    [InlineData(95, false)]
+    public void APausedRepositoryResumesOnceItHasGainedTenStars(int starsNow, bool expected) =>
+        Assert.Equal(expected, new EvictionRule().ShouldResume(100, starsNow));
+
     [Fact]
     public void TheSlowestGrowingUnrankedRepositoriesGiveUpTheirPlace()
     {

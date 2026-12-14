@@ -101,6 +101,50 @@ public sealed class HousekeepingIntegrationTests(PlatformContainers platform) : 
         Assert.Equal("excluded", await after.ScalarAsync("SELECT state FROM repositories.repositories"));
     }
 
+    [Fact]
+    public async Task ARepositoryThatResumesIsNotPausedAgainByTheSameDaysUpkeep()
+    {
+        var repository = CollectionHarness.Repository(1);
+        await using var harness = await CollectionHarness.CreateAsync(platform, repositories: [repository]);
+        await harness.RunAsync();
+        await harness.PauseAsync("project-1");
+        await AddSnapshotAsync(harness, "project-1", harness.Today.AddDays(-40), 1000);
+
+        harness.StandIn.State.Repositories = [repository with { Stars = 1010 }];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal("succeeded", await harness.JobAsync("housekeeping"));
+        Assert.Equal("active", await harness.ScalarAsync("SELECT state FROM repositories.repositories"));
+    }
+
+    [Fact]
+    public async Task ARepositoryListedUnderAFormerNameStopsBeingCollected()
+    {
+        var repository = CollectionHarness.Repository(1);
+        var renamed = repository with { Name = "renamed", PreviousName = "project-1" };
+        await using var before = await CollectionHarness.CreateAsync(platform, repositories: [repository]);
+        await before.RunAsync();
+        before.StandIn.State.Repositories = [renamed];
+        before.Clock.Advance(TimeSpan.FromDays(1));
+        await before.RunAsync();
+        await using var after = await CollectionHarness.CreateAsync(
+            platform,
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["Repositories:ExcludedRepositories:0"] = "test-owner/project-1",
+            },
+            [renamed],
+            empty: false);
+
+        after.Clock.Advance(TimeSpan.FromDays(2));
+        await after.RunAsync();
+
+        Assert.Equal(
+            "renamed excluded",
+            await after.ScalarAsync("SELECT name || ' ' || state FROM repositories.repositories"));
+    }
+
     private static Task MarkGoneAsync(CollectionHarness harness, string name, int daysAgo) => harness.ExecuteAsync(
         FormattableString.Invariant(
             $"UPDATE repositories.repositories SET state = 'gone', state_changed_at = '{harness.Clock.GetUtcNow().AddDays(-daysAgo):O}' WHERE name = '{name}'"));

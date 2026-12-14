@@ -12,6 +12,8 @@ internal sealed class RepositoryStore(RepositoriesDbContext database) : IReposit
     private static readonly string Paused = RepositoryState.Paused.ToKey();
     private static readonly string Excluded = RepositoryState.Excluded.ToKey();
     private static readonly string Gone = RepositoryState.Gone.ToKey();
+    private static readonly Dictionary<string, RepositoryState> States =
+        Enum.GetValues<RepositoryState>().ToDictionary(state => state.ToKey(), StringComparer.Ordinal);
 
     public Task LockAdmissionAsync(CancellationToken cancellationToken) =>
         database.Database.ExecuteSqlRawAsync(
@@ -45,13 +47,32 @@ internal sealed class RepositoryStore(RepositoriesDbContext database) : IReposit
             .ToHashSetAsync(StringComparer.Ordinal, cancellationToken)
             .ConfigureAwait(false);
 
+    public async Task<IReadOnlyDictionary<string, TrackedReference>> FindTrackedAsync(
+        IReadOnlyList<string> nodeIds,
+        CancellationToken cancellationToken)
+    {
+        var rows = await database.Repositories
+            .Where(row => nodeIds.Contains(row.GitHubNodeId))
+            .Select(row => new { row.GitHubNodeId, row.Id, row.State, row.Stars })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return rows.ToDictionary(
+            row => row.GitHubNodeId,
+            row => new TrackedReference(row.Id, States[row.State], row.Stars),
+            StringComparer.Ordinal);
+    }
+
     public async Task<IReadOnlySet<string>> FindKnownNamesAsync(
         IReadOnlyList<string> nameKeys,
         CancellationToken cancellationToken) =>
         await database.Repositories
-            .Where(row => nameKeys.Contains(row.FullNameKey))
+            .Where(row => nameKeys.Contains(row.FullNameKey) && (row.State == Active || row.State == Gone))
             .Select(row => row.FullNameKey)
-            .Union(database.Aliases.Where(row => nameKeys.Contains(row.FullNameKey)).Select(row => row.FullNameKey))
+            .Union(database.Aliases
+                .Where(alias => nameKeys.Contains(alias.FullNameKey) && database.Repositories.Any(row =>
+                    row.Id == alias.RepositoryId && (row.State == Active || row.State == Gone)))
+                .Select(alias => alias.FullNameKey))
             .ToHashSetAsync(StringComparer.Ordinal, cancellationToken)
             .ConfigureAwait(false);
 
@@ -121,6 +142,22 @@ internal sealed class RepositoryStore(RepositoriesDbContext database) : IReposit
             .Where(row => repositoryIds.Contains(row.Id) && row.State == Active)
             .ExecuteUpdateAsync(
                 row => row.SetProperty(r => r.State, Paused).SetProperty(r => r.StateChangedAt, changedAt),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task ResumeAsync(IReadOnlyList<Guid> repositoryIds, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (repositoryIds.Count == 0)
+        {
+            return;
+        }
+
+        var changedAt = now.ToUniversalTime();
+        await database.Repositories
+            .Where(row => repositoryIds.Contains(row.Id) && row.State == Paused)
+            .ExecuteUpdateAsync(
+                row => row.SetProperty(r => r.State, Active).SetProperty(r => r.StateChangedAt, changedAt),
                 cancellationToken)
             .ConfigureAwait(false);
     }
@@ -262,7 +299,28 @@ internal sealed class RepositoryStore(RepositoriesDbContext database) : IReposit
 
         var changedAt = now.ToUniversalTime();
         await database.Repositories
-            .Where(row => nameKeys.Contains(row.FullNameKey) && row.State != Excluded)
+            .Where(row => row.State != Excluded &&
+                          (nameKeys.Contains(row.FullNameKey) || database.Aliases.Any(alias =>
+                              alias.RepositoryId == row.Id && nameKeys.Contains(alias.FullNameKey))))
+            .ExecuteUpdateAsync(
+                row => row.SetProperty(r => r.State, Excluded).SetProperty(r => r.StateChangedAt, changedAt),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task ExcludeByIdAsync(
+        IReadOnlyList<Guid> repositoryIds,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (repositoryIds.Count == 0)
+        {
+            return;
+        }
+
+        var changedAt = now.ToUniversalTime();
+        await database.Repositories
+            .Where(row => repositoryIds.Contains(row.Id) && row.State != Excluded)
             .ExecuteUpdateAsync(
                 row => row.SetProperty(r => r.State, Excluded).SetProperty(r => r.StateChangedAt, changedAt),
                 cancellationToken)

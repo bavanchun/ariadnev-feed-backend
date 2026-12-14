@@ -8,6 +8,7 @@ public sealed class TrackedRepository
         string gitHubNodeId,
         RepositoryMetadata metadata,
         DiscoverySource discoveredVia,
+        RepositoryState state,
         DateTimeOffset now)
     {
         Id = id;
@@ -15,7 +16,7 @@ public sealed class TrackedRepository
         Metadata = metadata;
         DiscoveredVia = discoveredVia;
         FirstTrackedOn = DateOnly.FromDateTime(now.UtcDateTime);
-        State = RepositoryState.Active;
+        State = state;
         StateChangedAt = now.ToUniversalTime();
     }
 
@@ -32,6 +33,27 @@ public sealed class TrackedRepository
         string gitHubNodeId,
         RepositoryMetadata metadata,
         DiscoverySource discoveredVia,
+        DateTimeOffset now) =>
+        Create(id, gitHubNodeId, metadata, discoveredVia, RepositoryState.Active, now);
+
+    /// <summary>
+    /// A listed repository that was never tracked. It is kept so that the exclusion holds under a later name,
+    /// is never read and takes no place under the cap.
+    /// </summary>
+    public static TrackedRepository Excluded(
+        Guid id,
+        string gitHubNodeId,
+        RepositoryMetadata metadata,
+        DiscoverySource discoveredVia,
+        DateTimeOffset now) =>
+        Create(id, gitHubNodeId, metadata, discoveredVia, RepositoryState.Excluded, now);
+
+    private static TrackedRepository Create(
+        Guid id,
+        string gitHubNodeId,
+        RepositoryMetadata metadata,
+        DiscoverySource discoveredVia,
+        RepositoryState state,
         DateTimeOffset now)
     {
         if (id == Guid.Empty)
@@ -44,6 +66,6 @@ public sealed class TrackedRepository
         ArgumentOutOfRangeException.ThrowIfNegative(metadata.Stars, nameof(metadata));
         ArgumentOutOfRangeException.ThrowIfNegative(metadata.Forks, nameof(metadata));
 
-        return new TrackedRepository(id, gitHubNodeId, metadata, discoveredVia, now);
+        return new TrackedRepository(id, gitHubNodeId, metadata, discoveredVia, state, now);
     }
 }
