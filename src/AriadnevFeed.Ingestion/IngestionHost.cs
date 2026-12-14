@@ -23,6 +23,7 @@ public static class IngestionHost
         builder.Services.AddIngestionModule(builder.Configuration);
         builder.Services.AddFeedModule();
         builder.Services.AddRepositoriesModule();
+        builder.Services.AddRepositoriesGitHubClient(builder.Configuration);
         builder.Services.AddFeedConsumer();
         builder.Services.AddHostedService<SourcePollingService>();
         builder.Services.AddGrpc();

@@ -15,14 +15,15 @@ All modules share one PostgreSQL database. Each module owns one schema, stores i
 | Module | Schema | `DbContext` | Owns | Loaded by |
 |---|---|---|---|---|
 | `Platform` | `platform` | `PlatformDbContext` | Transactional outbox (`outbox_messages`), idempotent inbox (`inbox_messages`), shared `UnitOfWork`, `DatabaseMigrator`, RabbitMQ messaging, health and readiness checks | `Api`, `Ingestion` (messaging consumer/publisher in `Ingestion`) |
-| `Ingestion` | `ingestion` | `IngestionDbContext` | Approved RSS/Atom feed sources (`sources`), seen entry hashes (`seen_entries`), SSRF-guarded HTTP fetcher (`AddressGuard`, `HttpFeedFetcher`), syndication parser, `SourcePollingService` | `Ingestion` |
+| `Ingestion` | `ingestion` | `IngestionDbContext` | Approved RSS/Atom feed sources (`sources`), seen entry hashes (`seen_entries`), SSRF-guarded HTTP fetcher (`HttpFeedFetcher`), syndication parser, `SourcePollingService` | `Ingestion` |
 | `Feed` | `feed` | `FeedDbContext` | Event-driven read model (`sources`, `items`), `FeedEntryDiscoveredProcessor` inbox handler, keyset-paginated read queries (`ListFeedItems`, `GetFeedItem`) | `Api` (`AddFeedModule`), `Ingestion` (`AddFeedModule` + `AddFeedConsumer`) |
 | `Identity` | `identity` | `IdentityDbContext` | ASP.NET Core Identity tables, OpenIddict tables, Data Protection keys (`data_protection_keys`), GitHub sign-in via OpenIddict client, OIDC server, current-user queries | `Api` (`AddApiIdentity` -> `AddIdentityModule`) |
-| `Repositories` | `repositories` | `RepositoriesDbContext` | Storage for repository growth rankings: tracked repositories, name aliases, `star_snapshots` partitioned by month (no default partition), job runs, ranking runs, entries and publications | `Api`, `Ingestion` (`AddRepositoriesModule`) |
+| `Repositories` | `repositories` | `RepositoriesDbContext` | Storage for repository growth rankings: tracked repositories, name aliases, `star_snapshots` partitioned by month (no default partition), job runs, ranking runs, entries and publications; the GitHub client (`GitHubClient`, registered by `AddRepositoriesGitHubClient` in `Ingestion` only) | `Api`, `Ingestion` (`AddRepositoriesModule`) |
 
 Keep these boundaries intact:
 - Write module state changes and outbox events in the same transaction (`UnitOfWork`). Consumers record the delivery ID in `platform.inbox_messages` and apply database changes in the same transaction.
 - Only `PlatformDbContext` maps outbox and inbox entities. Each module `DbContext` maps tables exclusively inside its own schema.
+- Outbound requests share `src/AriadnevFeed.Infrastructure/Outbound/`: `AddressGuard` blocks non-public addresses at connect time and `OutboundHttp` caps how much of an answer is read.
 - `Feed` reads no `ingestion` tables; it updates its read model only from `ingestion.feed-entry-discovered.v1` events.
 
 ## Where registrations live

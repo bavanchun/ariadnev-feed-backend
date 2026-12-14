@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: dc0211409935bf7b609e2a2129387cb025b398512ce2a7f980f48c5908e9d4ff
+source_sha256: 0ecad70441057836a0f5d1161574bd6be82c09daaa2d7952568a7a186a168f7f
 ---
 
 # Backend AriadnevFeed
@@ -157,6 +157,22 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
   - `ariadnevfeed.feed.items_created` (counter): số mục tin mới được lưu vào `feed.items`.
   - `ariadnevfeed.feed.items_revised` (counter): số mục tin hiện có được cập nhật từ phiên bản mới hơn có thay đổi.
   - `ariadnevfeed.feed.revisions_ignored` (counter): số phiên bản cũ hơn hoặc không thay đổi bị bỏ qua.
+- **Chỉ số của client GitHub** (meter `AriadnevFeed.Repositories`):
+  - `ariadnevfeed.repositories.github.requests` (counter, tag `api` = `graphql`/`search` và `outcome` = `ok`/`rate_limited`/`failed`).
+  - `ariadnevfeed.repositories.github.points_remaining` (gauge): số điểm GraphQL còn lại trong cửa sổ một giờ.
+  - `ariadnevfeed.repositories.github.token_expires_in_days` (gauge): chỉ ghi nhận khi GitHub gửi header hạn của token.
+
+## Truy cập GitHub API
+
+Host Ingestion đọc các repository công khai qua GraphQL API và Search API của GitHub. Host gửi mỗi lần một yêu cầu, tạm dừng khi số điểm GraphQL còn lại sẽ xuống dưới `Repositories:GitHub:PointReserve` (mặc định 500), chờ hết các giới hạn phụ, kết nối qua `AddressGuard`, không theo chuyển hướng và đọc tối đa 5 MiB mỗi phản hồi. `Repositories:Collection:Enabled` mặc định tắt; Compose và AppHost bật giá trị này, và khi đó host từ chối khởi động nếu thiếu token. Ngoài môi trường `Development`, địa chỉ API chỉ được là `https://api.github.com/`. `Repositories:ExcludedRepositories` liệt kê các mục `owner/name` không bao giờ được theo dõi.
+
+Token là fine-grained personal access token chỉ có quyền đọc repository công khai và có ngày hết hạn, mang tên `GITHUB_API_TOKEN`. Chỉ host Ingestion nhận token. Với `--github-stand-in`, AppHost tự tạo một giá trị phát triển và trỏ Ingestion vào stand-in nên không cần token thật. Khi không dùng stand-in, hãy export âm thầm trước khi khởi chạy Aspire:
+
+```bash
+IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
+```
+
+Để xoay vòng, tạo token mới trên GitHub, lưu vào đúng tham chiếu vault cũ, triển khai lại, xác nhận `ariadnevfeed.repositories.github.requests` có đếm kết quả `ok`, rồi thu hồi token cũ. [Runbook vận hành](../runbooks/hosting-on-asus.md#xoay-vòng-theo-từng-loại-bí-mật) ghi các bước cho môi trường triển khai.
 
 ## Đăng nhập
 
@@ -164,7 +180,7 @@ API vận hành nhà cung cấp OpenID Connect dưới `/v1/` bằng OpenIddict 
 
 - **Quy tắc trình duyệt ở máy local**: cookie có tiền tố `__Host-` yêu cầu `Secure`. Chromium và Firefox chấp nhận cookie `Secure` trên `http://localhost`; Safari thì không. Hãy dùng Chromium hoặc Firefox khi đăng nhập ở máy local.
 - **Không bao giờ dùng thông tin xác thực production với AppHost ở máy local**: các môi trường đã triển khai và môi trường production dùng thông tin OAuth và client riêng biệt, không bao giờ được nhập trên máy phát triển. Chỉ dùng thông tin xác thực cục bộ hoặc dành cho môi trường phát triển khi chạy AppHost.
-- **Cung cấp thông tin xác thực qua biến môi trường xuất trong shell**: `SecretParameterAliases` ánh xạ các biến môi trường POSIX sang các tham số của AppHost (`Parameters:web-client-secret` từ `Parameters__web_client_secret` hoặc `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` từ `Parameters__github_client_id` hoặc `GITHUB_OAUTH_CLIENT_ID`, và `Parameters:github-client-secret` từ `Parameters__github_client_secret` hoặc `GITHUB_OAUTH_CLIENT_SECRET`) khi cấu hình `Parameters:*` tương ứng chưa được đặt. Hãy xuất âm thầm các biến cần thiết trong shell tương tác của chính bạn trước khi khởi chạy Aspire. **Không bao giờ nhập giá trị bí mật vào hộp thoại nhập tham số trên dashboard Aspire**, vì hộp thoại dashboard sẽ lưu giá trị đã nhập xuống ổ đĩa.
+- **Cung cấp thông tin xác thực qua biến môi trường xuất trong shell**: `SecretParameterAliases` ánh xạ các biến môi trường POSIX sang các tham số của AppHost (`Parameters:web-client-secret` từ `Parameters__web_client_secret` hoặc `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` từ `Parameters__github_client_id` hoặc `GITHUB_OAUTH_CLIENT_ID`, `Parameters:github-client-secret` từ `Parameters__github_client_secret` hoặc `GITHUB_OAUTH_CLIENT_SECRET`, và `Parameters:github-api-token` từ `Parameters__github_api_token` hoặc `GITHUB_API_TOKEN`) khi cấu hình `Parameters:*` tương ứng chưa được đặt. Hãy xuất âm thầm các biến cần thiết trong shell tương tác của chính bạn trước khi khởi chạy Aspire. **Không bao giờ nhập giá trị bí mật vào hộp thoại nhập tham số trên dashboard Aspire**, vì hộp thoại dashboard sẽ lưu giá trị đã nhập xuống ổ đĩa.
 - **Đăng nhập phát triển (máy chủ giả lập GitHub)**: khởi động máy chủ giả lập GitHub cục bộ (chỉ dùng trong môi trường Development; API từ chối khởi động ngoài Development nếu có bất kỳ cấu hình ghi đè `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` nào) và đăng nhập một thành viên phát triển cố định mà không cần GitHub OAuth App. Xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET` (hoặc `Parameters__web_client_secret`) trong shell tương tác và truyền `-- --github-stand-in` sẽ khởi chạy AppHost mà không hiện hộp thoại nhập tham số trên dashboard và không ghi khóa `Parameters:web-client-secret` dưới `~/.aspire/secrets/`:
 
 ```bash
@@ -186,12 +202,13 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed --dev-admin
 ```
 
-- **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, và `GITHUB_OAUTH_CLIENT_SECRET` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:
+- **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, và `GITHUB_API_TOKEN` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:
 
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 IFS= read -r -s GITHUB_OAUTH_CLIENT_ID && export GITHUB_OAUTH_CLIENT_ID
 IFS= read -r -s GITHUB_OAUTH_CLIENT_SECRET && export GITHUB_OAUTH_CLIENT_SECRET
+IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
 
@@ -207,7 +224,7 @@ import json, pathlib, shutil
 home = pathlib.Path.home()
 for marker in (home / ".aspire/dashboard/runs").glob("*/AriadnevFeed-*"):
     shutil.rmtree(marker.parent, ignore_errors=True)
-keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret"}
+keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret", "Parameters:github-api-token"}
 for folder in (home / ".aspire/secrets").glob("apphost-*"):
     for f in folder.glob("*.json"):
         try:

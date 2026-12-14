@@ -57,6 +57,7 @@ var ingestion = builder.AddDotnetProject("ingestion", ingestionProject)
     .WaitFor(grafana)
     .WithEnvironment("OTEL_EXPORTER_OTLP_ENDPOINT", grafana.GetEndpoint("otlp"))
     .WithEnvironment("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+    .WithEnvironment("Repositories__Collection__Enabled", "true")
     .WithHttpHealthCheck("/v1/health/ready", endpointName: "http");
 
 var webClientSecret = builder.AddParameter("web-client-secret", secret: true);
@@ -79,6 +80,7 @@ if (standInOptions.UseGitHubStandIn)
 {
     var standInClientId = "ariadnev-dev-github-stand-in";
     var standInClientSecret = Guid.NewGuid().ToString("N");
+    var standInApiToken = Guid.NewGuid().ToString("N");
     var standIn = builder.AddDotnetProject(
             "github-stand-in",
             "../../tests/Support/GitHubStandIn/GitHubStandIn.csproj",
@@ -86,6 +88,7 @@ if (standInOptions.UseGitHubStandIn)
         .WithHttpEndpoint(name: "http", env: "ASPNETCORE_HTTP_PORTS")
         .WithEnvironment("GitHubStandIn__ClientId", standInClientId)
         .WithEnvironment("GitHubStandIn__ClientSecret", standInClientSecret)
+        .WithEnvironment("GitHubStandIn__ApiToken", standInApiToken)
         .WithHttpHealthCheck("/health", endpointName: "http");
 
     var standInEndpoint = standIn.GetEndpoint("http");
@@ -95,6 +98,11 @@ if (standInOptions.UseGitHubStandIn)
         .WithEnvironment("Identity__GitHub__AuthorizationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/authorize"))
         .WithEnvironment("Identity__GitHub__TokenEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/access_token"))
         .WithEnvironment("Identity__GitHub__UserInformationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/user"));
+
+    ingestion.WaitFor(standIn)
+        .WithEnvironment("Repositories__GitHub__ApiBaseUrl", ReferenceExpression.Create($"{standInEndpoint}/"))
+        .WithEnvironment("Repositories__GitHub__Token", standInApiToken)
+        .WithEnvironment("Repositories__GitHub__AllowPrivateAddresses", "true");
 
     if (standInOptions.DevelopmentAdmin)
     {
@@ -108,8 +116,7 @@ if (standInOptions.UseGitHubStandIn)
 
     if (standInOptions.SeedFeed)
     {
-        ingestion.WaitFor(standIn)
-            .WithEnvironment("Ingestion__AllowPrivateAddresses", "true")
+        ingestion.WithEnvironment("Ingestion__AllowPrivateAddresses", "true")
             .WithEnvironment("Ingestion__Sources__1__Key", "stand-in-development-feed")
             .WithEnvironment("Ingestion__Sources__1__Name", "Stand-in Development Feed")
             .WithEnvironment("Ingestion__Sources__1__FeedUrl", ReferenceExpression.Create($"{standInEndpoint}/feeds/development.xml"))
@@ -129,6 +136,8 @@ else
     var gitHubClientSecret = builder.AddParameter("github-client-secret", secret: true);
     api.WithEnvironment("Identity__GitHub__ClientId", gitHubClientId)
         .WithEnvironment("Identity__GitHub__ClientSecret", gitHubClientSecret);
+    var gitHubApiToken = builder.AddParameter("github-api-token", secret: true);
+    ingestion.WithEnvironment("Repositories__GitHub__Token", gitHubApiToken);
 }
 
 await builder.Build().RunAsync().ConfigureAwait(false);

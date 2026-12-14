@@ -1,6 +1,6 @@
 ---
 source: AGENTS.md
-source_sha256: 6e56b11f6056e829f531664310c180e260c7df5b70f0784eda25955b931b332e
+source_sha256: d6d4799deca63e6190957715557d5829ced656371a137f0447cfda6e9d4131b8
 ---
 
 # Backend AriadnevFeed
@@ -20,14 +20,15 @@ Mọi module dùng chung một database PostgreSQL. Mỗi module sở hữu mộ
 | Module | Schema | `DbContext` | Sở hữu | Được nạp bởi |
 |---|---|---|---|---|
 | `Platform` | `platform` | `PlatformDbContext` | Outbox giao dịch (`outbox_messages`), inbox idempotent (`inbox_messages`), `UnitOfWork` dùng chung, `DatabaseMigrator`, nhắn tin RabbitMQ, kiểm tra health và readiness | `Api`, `Ingestion` (consumer/publisher nhắn tin nằm ở `Ingestion`) |
-| `Ingestion` | `ingestion` | `IngestionDbContext` | Nguồn RSS/Atom đã duyệt (`sources`), mã băm mục đã thấy (`seen_entries`), trình tải HTTP có bộ chặn SSRF (`AddressGuard`, `HttpFeedFetcher`), bộ phân tích syndication, `SourcePollingService` | `Ingestion` |
+| `Ingestion` | `ingestion` | `IngestionDbContext` | Nguồn RSS/Atom đã duyệt (`sources`), mã băm mục đã thấy (`seen_entries`), trình tải HTTP có bộ chặn SSRF (`HttpFeedFetcher`), bộ phân tích syndication, `SourcePollingService` | `Ingestion` |
 | `Feed` | `feed` | `FeedDbContext` | Mô hình đọc hướng sự kiện (`sources`, `items`), handler inbox `FeedEntryDiscoveredProcessor`, truy vấn đọc phân trang keyset (`ListFeedItems`, `GetFeedItem`) | `Api` (`AddFeedModule`), `Ingestion` (`AddFeedModule` + `AddFeedConsumer`) |
 | `Identity` | `identity` | `IdentityDbContext` | Các bảng ASP.NET Core Identity, các bảng OpenIddict, khoá Data Protection (`data_protection_keys`), đăng nhập GitHub qua OpenIddict client, máy chủ OIDC, truy vấn người dùng hiện tại | `Api` (`AddApiIdentity` -> `AddIdentityModule`) |
-| `Repositories` | `repositories` | `RepositoriesDbContext` | Lưu trữ cho bảng xếp hạng tăng trưởng repository: repository được theo dõi, tên cũ, `star_snapshots` phân vùng theo tháng (không có phân vùng mặc định), các lần chạy job, lần xếp hạng, dòng xếp hạng và lần công bố | `Api`, `Ingestion` (`AddRepositoriesModule`) |
+| `Repositories` | `repositories` | `RepositoriesDbContext` | Lưu trữ cho bảng xếp hạng tăng trưởng repository: repository được theo dõi, tên cũ, `star_snapshots` phân vùng theo tháng (không có phân vùng mặc định), các lần chạy job, lần xếp hạng, dòng xếp hạng và lần công bố; client GitHub (`GitHubClient`, chỉ được `Ingestion` đăng ký qua `AddRepositoriesGitHubClient`) | `Api`, `Ingestion` (`AddRepositoriesModule`) |
 
 Giữ nguyên các ranh giới sau:
 - Ghi thay đổi trạng thái của module và sự kiện outbox trong cùng một transaction (`UnitOfWork`). Consumer ghi mã lần giao vào `platform.inbox_messages` và áp dụng thay đổi dữ liệu trong cùng một transaction.
 - Chỉ `PlatformDbContext` ánh xạ các bảng outbox và inbox. Mỗi `DbContext` của module chỉ ánh xạ các bảng nằm trong schema riêng của nó.
+- Các yêu cầu đi ra ngoài dùng chung `src/AriadnevFeed.Infrastructure/Outbound/`: `AddressGuard` chặn địa chỉ không công khai ngay lúc kết nối và `OutboundHttp` giới hạn lượng phản hồi được đọc.
 - `Feed` không đọc bảng nào trong schema `ingestion`; nó chỉ cập nhật mô hình đọc từ sự kiện `ingestion.feed-entry-discovered.v1`.
 
 ## Nơi đặt các đăng ký

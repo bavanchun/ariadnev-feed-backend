@@ -4,14 +4,13 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using AriadnevFeed.Application.Ingestion;
 using AriadnevFeed.Domain.Ingestion;
+using AriadnevFeed.Infrastructure.Outbound;
 using Microsoft.Extensions.Options;
 
 namespace AriadnevFeed.Infrastructure.Ingestion;
 
 internal sealed class HttpFeedFetcher(HttpClient httpClient, IOptions<IngestionOptions> options) : IFeedFetcher
 {
-    private const int ReadBufferSize = 16 * 1024;
-
     private static readonly string[] AcceptedMediaTypes =
     [
         "application/rss+xml",
@@ -20,17 +19,11 @@ internal sealed class HttpFeedFetcher(HttpClient httpClient, IOptions<IngestionO
         "text/xml",
     ];
 
-    public static string BuildUserAgent()
-    {
-        var version = typeof(HttpFeedFetcher).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-        return $"AriadnevFeed/{version} (+https://feed.ariadnev.com)";
-    }
-
     public static void ConfigureClientHeaders(HttpClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
         client.DefaultRequestHeaders.UserAgent.Clear();
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BuildUserAgent());
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", OutboundHttp.UserAgent);
         client.DefaultRequestHeaders.Accept.Clear();
         foreach (var mediaType in AcceptedMediaTypes)
         {
@@ -167,7 +160,7 @@ internal sealed class HttpFeedFetcher(HttpClient httpClient, IOptions<IngestionO
             return FeedFetchResult.Failed(FetchFailureKind.TooLarge);
         }
 
-        var body = await ReadBoundedDecompressedBodyAsync(response.Content, maxResponseBytes, requestToken)
+        var body = await OutboundHttp.ReadBoundedBodyAsync(response.Content, maxResponseBytes, requestToken)
             .ConfigureAwait(false);
         return body is null
             ? FeedFetchResult.Failed(FetchFailureKind.TooLarge)
@@ -193,51 +186,6 @@ internal sealed class HttpFeedFetcher(HttpClient httpClient, IOptions<IngestionO
         }
 
         return request;
-    }
-
-    private static async Task<MemoryStream?> ReadBoundedDecompressedBodyAsync(
-        HttpContent content,
-        long maxBytes,
-        CancellationToken cancellationToken)
-    {
-        var responseStream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using (responseStream.ConfigureAwait(false))
-        {
-            var output = new MemoryStream();
-            var buffer = new byte[ReadBufferSize];
-            long totalRead = 0;
-
-            try
-            {
-                while (true)
-                {
-                    var bytesRead = await responseStream
-                        .ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)
-                        .ConfigureAwait(false);
-                    if (bytesRead == 0)
-                    {
-                        break;
-                    }
-
-                    totalRead += bytesRead;
-                    if (totalRead > maxBytes)
-                    {
-                        await output.DisposeAsync().ConfigureAwait(false);
-                        return null;
-                    }
-
-                    await output.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                }
-
-                output.Position = 0;
-                return output;
-            }
-            catch
-            {
-                await output.DisposeAsync().ConfigureAwait(false);
-                throw;
-            }
-        }
     }
 
     private static bool IsRedirect(HttpStatusCode statusCode) =>
