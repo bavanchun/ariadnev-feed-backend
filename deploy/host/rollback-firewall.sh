@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
 if (( EUID != 0 )) || (( $# != 0 )); then
   printf 'Run as root without arguments after quiescing both feed projects.\n' >&2
   exit 2

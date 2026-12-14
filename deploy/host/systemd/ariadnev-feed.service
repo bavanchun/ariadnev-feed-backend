@@ -3,6 +3,8 @@ Description=AriadnevFeed private backend stack
 
 [Service]
 Type=oneshot
+Environment=DOCKER_CONTEXT=default
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
 RemainAfterExit=yes
 ExecStartPre=%h/srv/ariadnev-feed/current/deploy/host/wait-docker.sh 180
 ExecStartPre=/usr/bin/systemctl is-active --quiet ariadnev-feed-firewall.service

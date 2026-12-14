@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=deploy/host/lib.sh
+source "${SCRIPT_DIR}/lib.sh"
+
 SRV="${ARIADNEV_SRV_ROOT:-${HOME}/srv/ariadnev-feed}"
 
 usage() {
@@ -25,8 +29,13 @@ find_existing_ancestor() {
 }
 
 check_docker() {
-  if ! docker info >/dev/null 2>&1; then
+  local root_dir
+  if ! root_dir="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"; then
     printf 'Preflight failed: Docker daemon is not responding.\n' >&2
+    exit 1
+  fi
+  if [[ "$root_dir" != "/var/lib/docker" ]]; then
+    printf 'Preflight failed: Docker data root is "%s", expected "/var/lib/docker" (the native engine).\n' "$root_dir" >&2
     exit 1
   fi
 }

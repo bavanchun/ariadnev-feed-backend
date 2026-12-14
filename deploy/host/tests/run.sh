@@ -276,6 +276,60 @@ PY
   pass "optional-secret override strips omitted secrets cleanly"
 }
 
+run_static_engine_pin_checks() {
+  local pinned expected
+  # shellcheck disable=SC2016 # the variables expand in the child shell
+  pinned="$(env -u ARIADNEV_DOCKER_HOST DOCKER_CONTEXT=other DOCKER_HOST=unix:///run/other.sock BUILDX_BUILDER=other \
+    bash -c 'source "$1"; printf "%s %s %s" "$DOCKER_CONTEXT" "$DOCKER_HOST" "$BUILDX_BUILDER"' _ "${HOST_DIR}/lib.sh")"
+  expected="default unix:///var/run/docker.sock default"
+  [[ "$pinned" == "$expected" ]] || fail "lib.sh did not override the ambient Docker engine: ${pinned}"
+
+  python3 - "$HOST_DIR" <<'PY' || fail "native Docker engine pin is incomplete"
+from pathlib import Path
+import re
+import sys
+
+host = Path(sys.argv[1])
+invocation = re.compile(
+    r"(?<![\w./-])(?:/usr/bin/)?docker\s+"
+    r"(?:--host|build|buildx|compose|cp|exec|image|info|inspect|logs|network|ps|pull|restart|rm|run|start|stop|volume)\b"
+)
+pin = re.compile(r'^source "\$\{SCRIPT_DIR\}/lib\.sh"$')
+
+docker_scripts = set()
+for script in sorted(host.glob("*.sh")):
+    lines = script.read_text().splitlines()
+    calls = [i for i, line in enumerate(lines) if not line.lstrip().startswith("#") and invocation.search(line)]
+    if script.name == "lib.sh" or not calls:
+        continue
+    docker_scripts.add(script.name)
+    sources = [i for i, line in enumerate(lines) if pin.match(line)]
+    assert sources and sources[0] < calls[0], f"{script.name} calls docker without sourcing lib.sh first"
+
+assert {"preflight.sh", "wait-docker.sh", "compose-up.sh", "verify-restore.sh"} <= docker_scripts, docker_scripts
+
+required = (
+    "Environment=DOCKER_CONTEXT=default",
+    "Environment=DOCKER_HOST=unix:///var/run/docker.sock",
+)
+docker_units = set()
+for unit in sorted((host / "systemd").glob("*.service")):
+    lines = unit.read_text().splitlines()
+    commands = [line.split("=", 1)[1] for line in lines if line.startswith("Exec")]
+    if not any(
+        "/usr/bin/docker" in command or any(f"/{name}" in command for name in docker_scripts)
+        for command in commands
+    ):
+        continue
+    docker_units.add(unit.name)
+    for line in required:
+        assert line in lines, f"{unit.name} is missing {line}"
+
+assert {"ariadnev-feed.service", "ariadnev-feed-backup.service"} <= docker_units, docker_units
+PY
+  pass "docker scripts and units pin the native engine"
+}
+
 run_static_safety_checks() {
   [[ "$(project_name production)" == "ariadnev-feed" ]] || fail "project_name production mismatch"
   [[ "$(project_name rehearsal)" == "ariadnev-feed-rehearsal" ]] || fail "project_name rehearsal mismatch"
@@ -594,6 +648,9 @@ image_marker() {
 
 case "${1:-}" in
   info)
+    if [[ "$*" == *DockerRootDir* ]]; then
+      printf '%s\n' "${STUB_DOCKER_ROOT_DIR:-/var/lib/docker}"
+    fi
     exit 0
     ;;
   build)
@@ -1034,6 +1091,14 @@ SH
   git -C "${srv_root}/source" worktree remove --force "${srv_root}/releases/v0.3.0" >/dev/null 2>&1
   rm -rf "${srv_root}/releases/v0.3.0"
   pass "deploy-release.sh --check validates main ancestry, semver, tag presence, and clean worktree"
+
+  local wrong_engine
+  if wrong_engine="$(env "${rel_env[@]}" STUB_DOCKER_ROOT_DIR=/srv/other-engine bash "${HOST_DIR}/preflight.sh" 2>&1)"; then
+    fail "preflight.sh accepted a Docker engine with a foreign data root"
+  fi
+  [[ "$wrong_engine" == *'expected "/var/lib/docker"'* ]] \
+    || fail "preflight.sh rejected the foreign data root for the wrong reason"
+  pass "preflight.sh refuses an engine other than the native one"
 
   local failed_backup
   if failed_backup="$(env "${rel_env[@]}" STUB_FAIL_BACKUP=1 bash "${HOST_DIR}/deploy-release.sh" v0.3.0 2>&1)"; then
@@ -1615,6 +1680,7 @@ run_static_tests() {
   local -x XDG_RUNTIME_DIR="$STATIC_SECRET_TMP"
   # A client that bypasses the PATH guard must have no daemon to connect to.
   local -x DOCKER_HOST="unix://${STATIC_GUARD_TMP}/no-daemon.sock"
+  local -x ARIADNEV_DOCKER_HOST="$DOCKER_HOST"
   cat > "${STATIC_GUARD_TMP}/docker" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -1641,6 +1707,7 @@ SH
   PATH="${STATIC_GUARD_TMP}:${PATH}"
 
   run_static_safety_checks
+  run_static_engine_pin_checks
   run_static_secret_runtime_checks
   run_static_compose_checks
   run_static_firewall_checks

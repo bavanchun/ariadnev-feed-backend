@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Shared deployment safety helpers for the HP Docker Compose stack.
 
+# The host also runs another project's Docker engine, selected by the ambient
+# context and buildx builder. Every feed command must reach the native engine.
+export DOCKER_CONTEXT=default
+export DOCKER_HOST="${ARIADNEV_DOCKER_HOST:-unix:///var/run/docker.sock}"
+export BUILDX_BUILDER=default
+
 hp_dir() {
   cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P
 }
