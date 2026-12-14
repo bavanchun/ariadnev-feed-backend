@@ -55,6 +55,13 @@ internal static class IdentityServiceExtensions
             services.AddIdentityModule();
         }
 
+#if DEBUG
+        if (environment.IsDevelopment())
+        {
+            services.AddScoped<DevelopmentAdminGrant>();
+        }
+#endif
+
         ConfigureOpenIddict(services, environment);
         services.AddHostedService<IdentityStartupGuard>();
         services.AddHostedService<OpenIddictClientSeeder>();
@@ -70,6 +77,7 @@ internal static class IdentityServiceExtensions
         IHostEnvironment environment,
         KeyManagementOptions keyManagementOptions)
     {
+        ValidateDevelopmentAdmins(options, environment);
         if (environment.IsDevelopment())
         {
             return;
@@ -83,6 +91,44 @@ internal static class IdentityServiceExtensions
         {
             throw new InvalidOperationException(
                 "Setting Identity:Clients:Web:ClientSecret is required outside the Development environment.");
+        }
+    }
+
+    // The development admin grant is compiled into Debug builds only; the container image is a
+    // Release build, so the setting can never take effect there and is refused instead.
+    private static bool IsDebugBuild()
+    {
+#if DEBUG
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    private static void ValidateDevelopmentAdmins(IdentityOptions options, IHostEnvironment environment)
+    {
+        if (options.DevelopmentAdminGitHubIds.Count == 0)
+        {
+            return;
+        }
+
+        if (!IsDebugBuild())
+        {
+            throw new InvalidOperationException(
+                $"Setting {IdentityOptions.DevelopmentAdminGitHubIdsKey} is not supported in a Release build.");
+        }
+
+        if (!environment.IsDevelopment())
+        {
+            throw new InvalidOperationException(
+                $"Setting {IdentityOptions.DevelopmentAdminGitHubIdsKey} is only allowed in the Development environment.");
+        }
+
+        // Real GitHub account ids must never match: the grant needs the stand-in's user endpoint.
+        if (string.IsNullOrWhiteSpace(options.GitHub.UserInformationEndpoint))
+        {
+            throw new InvalidOperationException(
+                $"Setting {IdentityOptions.DevelopmentAdminGitHubIdsKey} requires the development GitHub stand-in (Identity:GitHub:UserInformationEndpoint).");
         }
     }
 

@@ -1,7 +1,0 @@
-[Unit]
-Description=Verify latest AriadnevFeed PostgreSQL backup in throwaway container
-After=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=%h/srv/ariadnev-feed/current/deploy/hp/verify-restore.sh --project ariadnev-feed

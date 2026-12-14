@@ -50,7 +50,18 @@ internal sealed partial class UserAccounts(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var user = await userManager.FindByIdAsync(userId.ToString("D")).ConfigureAwait(false);
-        return user is null ? null : new CurrentUserView(user.Id, user.DisplayName, user.GitHubLogin, user.AvatarUrl);
+        if (user is null)
+        {
+            return null;
+        }
+
+        var roles = await userManager.GetRolesAsync(user).ConfigureAwait(false);
+        return new CurrentUserView(
+            user.Id,
+            user.DisplayName,
+            user.GitHubLogin,
+            user.AvatarUrl,
+            [.. roles.Order(StringComparer.Ordinal)]);
     }
 
     private async Task<bool> TryCreateWithLoginAsync(

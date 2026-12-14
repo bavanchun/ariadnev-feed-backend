@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: f7bdc95286b93b40a01791e31e6f8f313be7327a8994e3e05601dedc46fbe9b0
+source_sha256: dc0211409935bf7b609e2a2129387cb025b398512ce2a7f980f48c5908e9d4ff
 ---
 
 # Backend AriadnevFeed
@@ -83,12 +83,12 @@ docker build --target api -t ariadnev-feed-api:local --build-arg REVISION="$(git
 docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
 ```
 
-- **Ghim digest ảnh nền**: các tầng build và runtime ghim chính xác digest danh sách manifest MCR (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` để build/publish và `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` để chạy). Cập nhật các mã ghim này thủ công thay vì PR tự động: truy vấn digest chỉ mục OCI của MCR bằng `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, cập nhật [Dockerfile](../../../Dockerfile) (cùng manifest triển khai và bảng phụ thuộc của workspace), rồi kiểm chứng ở máy local.
+- **Ghim digest ảnh nền**: các tầng build và runtime ghim chính xác digest danh sách manifest MCR (`mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd` để build/publish và `mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled-extra@sha256:ec3eec864c197dc642d95cb0c5439cf4c8b8b2d12a1de3d93438580f3dace63e` để chạy). Cập nhật các mã ghim này thủ công thay vì PR tự động: truy vấn digest chỉ mục OCI của MCR bằng `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, cập nhật [Dockerfile](../../../Dockerfile) (cùng manifest triển khai và bảng phụ thuộc của workspace), rồi kiểm chứng ở máy local.
 - **Người dùng chạy và probe kiểm tra sức khỏe**: cả hai target chạy bằng người dùng không có quyền root `$APP_UID` (`1654`) và không khai báo chỉ thị `HEALTHCHECK` trong [Dockerfile](../../../Dockerfile) (Compose sẽ định nghĩa healthcheck riêng cho từng dịch vụ). Cả hai tệp thực thi đều hỗ trợ `--health-probe http://localhost:<port>/v1/health/ready`, trả về mã `0` khi gặp `200`, `1` khi không khỏe mạnh hoặc lỗi kết nối, và `2` khi URL kiểm tra không phải loopback hoặc không hợp lệ.
 
 ## Triển khai
 
-Triển khai môi trường production và diễn tập trên máy chủ HP chạy qua Docker Compose với bí mật quản lý bằng `ak`, bản sao lưu PostgreSQL được kiểm chứng trước khi triển khai, chuyển đổi symlink bản phát hành nguyên tử, giám sát bằng systemd user unit và công tắc ngắt Cloudflare Tunnel tường minh; xem [tài liệu vận hành trên máy chủ HP](../runbooks/hosting-on-hp.md) để biết cấu trúc trên máy, quy tắc an toàn và các lệnh vòng đời.
+Triển khai môi trường production và diễn tập trên máy chủ ASUS chạy qua Docker Compose với bí mật quản lý bằng `ak`, bản sao lưu PostgreSQL được kiểm chứng trước khi triển khai, chuyển đổi symlink bản phát hành nguyên tử, giám sát bằng systemd user unit và công tắc ngắt Cloudflare Tunnel tường minh; xem [tài liệu vận hành trên máy chủ ASUS](../runbooks/hosting-on-asus.md) để biết cấu trúc trên máy, quy tắc an toàn và các lệnh vòng đời.
 
 ## Kiểm tra
 
@@ -102,7 +102,7 @@ bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`. Cài `dotnet-ef` `10.0.15` một lần vào `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) để `tools/check-migrations.sh` kiểm tra mọi `DbContext` của các module. Khi thêm migration cho một module, truyền rõ context tương ứng: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
+Khi build, API sinh [hợp đồng OpenAPI 3.1](../../../api/openapi/v1.json). Bật Docker để chạy test tích hợp. Các test hợp đồng gọi oasdiff từ `PATH`. Cài `dotnet-ef` `10.0.16` một lần vào `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.16 --tool-path .local/ef`) để `tools/check-migrations.sh` kiểm tra mọi `DbContext` của các module. Khi thêm migration cho một module, truyền rõ context tương ứng: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
 
 ## Nhắn tin
 
@@ -153,7 +153,7 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
   - `ariadnevfeed.ingestion.fetches` (counter, thẻ `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): số mục mới hoặc đã thay đổi được đưa vào outbox.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): số mục không hợp lệ bị bỏ qua khi phân tích.
-- **Chỉ số mô hình đọc tin** (meter `AriadnevFeed.Feed`):
+- **Chỉ số mô hình đọc tin** (meter `AriadnevFeed.Feed`). Mỗi bộ đếm chỉ tăng sau khi giao dịch inbox áp dụng sự kiện đã commit, nên một lần giao bị hoàn tác cùng các lần thử lại của nó không được tính:
   - `ariadnevfeed.feed.items_created` (counter): số mục tin mới được lưu vào `feed.items`.
   - `ariadnevfeed.feed.items_revised` (counter): số mục tin hiện có được cập nhật từ phiên bản mới hơn có thay đổi.
   - `ariadnevfeed.feed.revisions_ignored` (counter): số phiên bản cũ hơn hoặc không thay đổi bị bỏ qua.
@@ -170,6 +170,20 @@ API vận hành nhà cung cấp OpenID Connect dưới `/v1/` bằng OpenIddict 
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+```
+
+- **Nạp dữ liệu feed cho môi trường phát triển (`--seed-feed`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; cả hai tùy chọn đều bị từ chối ngoài `Development`) giúp máy chủ giả lập phục vụ một nguồn RSS 2.0 mẫu gồm 30 mục tin tại `/feeds/development.xml` và đấu nối vào `AriadnevFeed.Ingestion` (`Ingestion:AllowPrivateAddresses=true`, nguồn `stand-in-development-feed`), nhờ đó `GET /v1/feed/items` trải qua ít nhất hai trang ở mức `limit=20` mặc định kèm con trỏ `_links.next`:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
+```
+
+- **Đăng nhập quản trị cho môi trường phát triển (`--dev-admin`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`) để thử và kiểm tra các màn hình quản trị ở máy local. Khi đó trang authorize của máy chủ giả lập hỏi tài khoản nào đăng nhập, `Development member` (GitHub id 900001, login `ariadnev-dev`) hay `Development admin` (900002, `ariadnev-dev-admin`), và API gán vai trò `admin` cho tài khoản quản trị lúc đăng nhập, nên `GET /v1/me` trả `"roles": ["admin"]` cho tài khoản đó. AppHost truyền `Identity__DevelopmentAdminGitHubIds__0` cho API. Mã gán vai trò chỉ được biên dịch vào bản build Debug (image container là bản build Release), chỉ chạy trong `Development`, và chỉ khi endpoint người dùng của máy chủ giả lập được cấu hình; API từ chối khởi động khi `Identity:DevelopmentAdminGitHubIds` được đặt trong bản build Release, ngoài `Development`, hoặc khi không có máy chủ giả lập, và ghi một cảnh báo cho mỗi lần gán vai trò. Vai trò còn lại trong cơ sở dữ liệu local cho tới khi cơ sở dữ liệu được đặt lại.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed --dev-admin
 ```
 
 - **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, và `GITHUB_OAUTH_CLIENT_SECRET` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:
@@ -217,7 +231,7 @@ Mọi endpoint REST công khai đều đặt dưới `/v1`, tuân thủ thương
 | `GET /v1` | không | Tài nguyên gốc cung cấp `_links.self`, `_links.feedItems` dạng template, `_links.me`, và `_links.openidConfiguration`. |
 | `GET /v1/feed/items` | không | Danh sách mục tin phân trang (`cursor`, `limit` 1–50, mặc định 20), sắp xếp mới nhất trước theo `listedAt` rồi đến `id`, kèm `_embedded.items` và `_links.next` khi còn trang kế. |
 | `GET /v1/feed/items/{id}` | không | Chi tiết một mục tin kèm `_embedded.source` (`_links.site` tới trang nguồn) và `_links.original` (`text/html`) tới bài viết gốc. |
-| `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `_links.self`). |
+| `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `roles`, `_links.self`). `roles` liệt kê tên các vai trò tài khoản đang giữ theo thứ tự ordinal và rỗng với thành viên không có vai trò nào; hiện chưa có gì ở production gán vai trò. |
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'
@@ -235,9 +249,9 @@ Phiên bản NuGet nằm trong [Directory.Packages.props](../../../Directory.Pac
 
 | Phụ thuộc chạy độc lập | Phiên bản | Giấy phép |
 |---|---|---|
-| .NET SDK | 10.0.404, ghim trong global.json | MIT |
+| .NET SDK | 10.0.405, ghim trong global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
-| dotnet-ef | 10.0.15 | MIT |
+| dotnet-ef | 10.0.16 | MIT |
 | PostgreSQL kèm pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |
 | Valkey | 9.2.0 | BSD-3-Clause |
 | RabbitMQ management | 4.3.7 | MPL-2.0 |

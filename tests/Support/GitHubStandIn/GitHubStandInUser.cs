@@ -13,4 +13,11 @@ public sealed record GitHubStandInUser(
         Login: "ariadnev-dev",
         Name: "Development member",
         AvatarUrl: null);
+
+    /// <summary>The account the AppHost's development admin option lists for the admin role.</summary>
+    public static GitHubStandInUser DefaultDevelopmentAdmin { get; } = new(
+        Id: 900002,
+        Login: "ariadnev-dev-admin",
+        Name: "Development admin",
+        AvatarUrl: null);
 }

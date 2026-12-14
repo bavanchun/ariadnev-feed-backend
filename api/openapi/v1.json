@@ -530,7 +530,7 @@
           "CurrentUserEndpoint"
         ],
         "summary": "Current authenticated user",
-        "description": "Returns the profile of the authenticated member associated with the bearer access token.",
+        "description": "Returns the profile of the authenticated member associated with the bearer access token, with the names of the roles the account holds (empty for a member without a role).",
         "operationId": "getCurrentUser",
         "responses": {
           "429": {
@@ -662,6 +662,7 @@
           "displayName",
           "githubLogin",
           "avatarUrl",
+          "roles",
           "_links"
         ],
         "type": "object",
@@ -681,6 +682,12 @@
               "null",
               "string"
             ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "_links": {
             "$ref": "#/components/schemas/CurrentUserLinks"

@@ -22,13 +22,13 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     permissions:
       contents: read
-    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@77a8ee8e664d7f273b8ce192993ef2c953f875e6
+    uses: bavanchun/ariadnev-feed/.github/workflows/policy.yml@4cde6b9311011a902931fa7889402f33f458cb40
     with:
       repo-kind: dotnet
 
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: [self-hosted, ariadnev]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -44,7 +44,7 @@ jobs:
       - run: dotnet format AriadnevFeed.slnx --no-restore --verify-no-changes
       - name: Check the database model matches its migrations
         run: |
-          dotnet tool install dotnet-ef --version 10.0.15 --tool-path "$RUNNER_TEMP/ef"
+          dotnet tool install dotnet-ef --version 10.0.16 --tool-path "$RUNNER_TEMP/ef"
           DOTNET_EF="$RUNNER_TEMP/ef/dotnet-ef" bash tools/check-migrations.sh
       - name: Run unit and architecture tests
         run: |
@@ -54,7 +54,7 @@ jobs:
 
   integration:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: [self-hosted, ariadnev]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -71,7 +71,7 @@ jobs:
 
   contract:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: [self-hosted, ariadnev]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -114,7 +114,7 @@ jobs:
 
   licences:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: [self-hosted, ariadnev]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -131,7 +131,7 @@ jobs:
 
   images:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: [self-hosted, ariadnev]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -187,7 +187,7 @@ jobs:
 
   deploy-scripts:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: [self-hosted, ariadnev]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -203,7 +203,7 @@ jobs:
           echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $archive" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/shellcheck"
           tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck" --strip-components=1 shellcheck-v0.11.0/shellcheck
-          find deploy/hp -type f -name '*.sh' -print0 | xargs -0 "$RUNNER_TEMP/shellcheck/shellcheck" -x
+          find deploy/host -type f -name '*.sh' -print0 | xargs -0 "$RUNNER_TEMP/shellcheck/shellcheck" -x
       - name: Install Docker Compose CLI plugin
         run: |
           plugin="$RUNNER_TEMP/docker-config/cli-plugins/docker-compose"
@@ -213,12 +213,12 @@ jobs:
           echo "47737f4236e6d3ccea7291995203f8f018058783b4c3a9469119811a0b5db8c0  $plugin" | sha256sum --check
           chmod 0755 "$plugin"
       - name: Run static deployment script checks
-        run: DOCKER_CONFIG="$RUNNER_TEMP/docker-config" bash deploy/hp/tests/run.sh --static
+        run: DOCKER_CONFIG="$RUNNER_TEMP/docker-config" bash deploy/host/tests/run.sh --static
 
   required:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     needs: [policy, build, integration, contract, licences, images, deploy-scripts]
-    runs-on: [self-hosted, ariadnev]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:

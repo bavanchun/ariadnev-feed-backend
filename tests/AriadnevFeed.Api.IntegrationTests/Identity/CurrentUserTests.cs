@@ -5,6 +5,7 @@ using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Infrastructure.Identity;
 using AriadnevFeed.Tests.GitHubStandIn;
 using AriadnevFeed.Tests.Support;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -74,6 +75,55 @@ public sealed class CurrentUserTests(PlatformContainers platform) : IClassFixtur
 
         Assert.Equal(HttpStatusCode.NotAcceptable, unacceptableResponse.StatusCode);
         Assert.Equal(Problems.MediaType, unacceptableResponse.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task ReturnsTheRolesTheAccountHoldsInOrdinalOrder()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var host = await IdentityTestHost.CreateAsync(platform, cancellationToken: token);
+        host.StandIn.State.CurrentUser = new GitHubStandInUser(
+            Id: 912348,
+            Login: "role-holder",
+            Name: "Role Holder",
+            AvatarUrl: null);
+
+        using var apiClient = host.CreateApiClient();
+        using var standInHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+
+        var signIn = await OAuthTestHelpers.CompleteSignInFlowAsync(
+            apiClient,
+            standInHttp,
+            host.WebClientSecret,
+            cancellationToken: token);
+        using var idPayload = OAuthTestHelpers.DecodeJwtPayload(signIn.IdToken!);
+        var userId = Guid.Parse(idPayload.RootElement.GetProperty("sub").GetString()!);
+
+        using (var before = await GetCurrentUserAsync(apiClient, signIn.AccessToken!, token))
+        {
+            AssertHoldsNoRole(before.RootElement);
+        }
+
+        using (var scope = host.Factory.Services.CreateScope())
+        {
+            var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var user = await users.FindByIdAsync(userId.ToString("D"));
+            Assert.NotNull(user);
+            foreach (var role in new[] { "moderator", "admin" })
+            {
+                if (!await roles.RoleExistsAsync(role))
+                {
+                    Assert.True((await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.CreateVersion7() })).Succeeded);
+                }
+
+                Assert.True((await users.AddToRoleAsync(user, role)).Succeeded);
+            }
+        }
+
+        using var body = await GetCurrentUserAsync(apiClient, signIn.AccessToken!, token);
+        var held = body.RootElement.GetProperty("roles").EnumerateArray().Select(static role => role.GetString()).ToArray();
+        Assert.Equal(["admin", "moderator"], held);
     }
 
     [Fact]
@@ -156,6 +206,26 @@ public sealed class CurrentUserTests(PlatformContainers platform) : IClassFixtur
         Assert.Contains("Authorization", deletedUserResponse.Headers.Vary, StringComparer.OrdinalIgnoreCase);
         var wwwAuth = string.Join(", ", deletedUserResponse.Headers.WwwAuthenticate.Select(static h => h.ToString()));
         Assert.Contains("error=\"invalid_token\"", wwwAuth, StringComparison.Ordinal);
+    }
+
+    private static async Task<JsonDocument> GetCurrentUserAsync(
+        HttpClient apiClient,
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(HalNegotiation.HalForms));
+        using var response = await apiClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    private static void AssertHoldsNoRole(JsonElement user)
+    {
+        var roles = user.GetProperty("roles");
+        Assert.Equal(JsonValueKind.Array, roles.ValueKind);
+        Assert.Equal(0, roles.GetArrayLength());
     }
 
     private static void AssertPrivateNoStore(HttpResponseMessage response)

@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Support/PlatformContainers.cs" Link="PlatformContainers.cs" />
+    <Compile Include="../../src/AriadnevFeed.AppHost/StandInOptions.cs" Link="AppHost/StandInOptions.cs" />
     <ProjectReference Include="../../src/AriadnevFeed.Api/AriadnevFeed.Api.csproj" />
     <ProjectReference Include="../Support/GitHubStandIn/GitHubStandIn.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />

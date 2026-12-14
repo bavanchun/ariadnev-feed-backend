@@ -1,0 +1,47 @@
+services:
+  api:
+    environment:
+      Hosting__TrustedProxyNetworks__0: "10.130.240.10/32"
+    networks:
+      edge:
+        ipv4_address: "10.130.240.20"
+
+  cloudflared:
+    networks:
+      edge:
+        ipv4_address: "10.130.240.10"
+
+  otel-lgtm:
+    ports:
+      - "127.0.0.1:13100:3000"
+
+networks:
+  edge:
+    driver_opts:
+      com.docker.network.bridge.name: af-reh-edge
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "10.130.240.0/24"
+  data:
+    driver_opts:
+      com.docker.network.bridge.name: af-reh-data
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "10.130.241.0/24"
+  egress:
+    driver_opts:
+      com.docker.network.bridge.name: af-reh-egress
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "10.130.242.0/24"
+  ops:
+    driver_opts:
+      com.docker.network.bridge.name: af-reh-ops
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "10.130.243.0/24"

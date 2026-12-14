@@ -1,0 +1,9 @@
+[Unit]
+Description=Verify latest AriadnevFeed PostgreSQL backup in throwaway container
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=DOCKER_CONTEXT=default
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
+ExecStart=%h/srv/ariadnev-feed/current/deploy/host/verify-restore.sh --project ariadnev-feed

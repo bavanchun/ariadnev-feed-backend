@@ -1,7 +1,0 @@
-[Unit]
-Description=Run nightly AriadnevFeed PostgreSQL backup
-After=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=%h/srv/ariadnev-feed/current/deploy/hp/backup.sh --project ariadnev-feed --reason nightly

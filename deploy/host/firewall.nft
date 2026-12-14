@@ -1,0 +1,78 @@
+# Replace only this table, in one transaction.
+destroy table inet ariadnev_feed
+
+table inet ariadnev_feed {
+    set feed_bridges {
+        type ifname
+        elements = { "af-prod-edge", "af-prod-data", "af-prod-egress", "af-prod-ops",
+                     "af-reh-edge", "af-reh-data", "af-reh-egress", "af-reh-ops" }
+    }
+
+    set feed_sources {
+        type ifname . ipv4_addr
+        flags interval
+        elements = {
+            "af-prod-edge" . 10.130.250.0/24, "af-prod-data" . 10.130.251.0/24,
+            "af-prod-egress" . 10.130.252.0/24, "af-prod-ops" . 10.130.253.0/24,
+            "af-reh-edge" . 10.130.240.0/24, "af-reh-data" . 10.130.241.0/24,
+            "af-reh-egress" . 10.130.242.0/24, "af-reh-ops" . 10.130.243.0/24
+        }
+    }
+
+    set public_uplinks {
+        type ifname
+        elements = { "wlp4s0", "enp2s0" }
+    }
+
+    set non_public_ipv4 {
+        type ipv4_addr
+        flags interval
+        elements = {
+            0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+            172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24,
+            192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24,
+            224.0.0.0/4, 240.0.0.0/4
+        }
+    }
+
+    chain input {
+        type filter hook input priority -10; policy accept;
+        iifname . ip saddr @feed_sources jump feed_input
+        # A feed bridge must never route IPv6 or a spoofed IPv4 source.
+        iifname @feed_bridges counter drop
+    }
+
+    chain forward {
+        # After destination NAT and before the host filter chains at priority 0.
+        type filter hook forward priority -10; policy accept;
+        iifname . ip saddr @feed_sources jump feed_forward
+        iifname @feed_bridges counter drop
+    }
+
+    chain feed_input {
+        iifname { "af-prod-edge", "af-prod-egress", "af-reh-edge", "af-reh-egress" } ip daddr 172.17.0.1 udp dport 53 counter accept
+        # Replies to the host's loopback Grafana connection, including docker-proxy.
+        iifname { "af-prod-ops", "af-reh-ops" } ct direction reply ct state established tcp sport 3000 counter accept
+        counter drop
+    }
+
+    chain feed_forward {
+        ct status dnat counter drop
+        # Same-bridge service traffic when bridge netfilter passes it through this hook.
+        iifname "af-prod-edge" oifname "af-prod-edge" ip daddr 10.130.250.0/24 accept
+        iifname "af-prod-data" oifname "af-prod-data" ip daddr 10.130.251.0/24 accept
+        iifname "af-prod-egress" oifname "af-prod-egress" ip daddr 10.130.252.0/24 accept
+        iifname "af-prod-ops" oifname "af-prod-ops" ip daddr 10.130.253.0/24 accept
+        iifname "af-reh-edge" oifname "af-reh-edge" ip daddr 10.130.240.0/24 accept
+        iifname "af-reh-data" oifname "af-reh-data" ip daddr 10.130.241.0/24 accept
+        iifname "af-reh-egress" oifname "af-reh-egress" ip daddr 10.130.242.0/24 accept
+        iifname "af-reh-ops" oifname "af-reh-ops" ip daddr 10.130.243.0/24 accept
+        ip daddr @non_public_ipv4 counter drop
+        oifname @public_uplinks iifname { "af-prod-edge", "af-prod-egress", "af-reh-edge", "af-reh-egress" } tcp dport 443 counter accept
+        oifname @public_uplinks iifname "af-prod-edge" ip saddr 10.130.250.10 tcp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-prod-edge" ip saddr 10.130.250.10 udp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-reh-edge" ip saddr 10.130.240.10 tcp dport 7844 counter accept
+        oifname @public_uplinks iifname "af-reh-edge" ip saddr 10.130.240.10 udp dport 7844 counter accept
+        counter drop
+    }
+}

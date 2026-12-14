@@ -1,0 +1,21 @@
+[Unit]
+Description=AriadnevFeed public Cloudflare Tunnel
+Requires=ariadnev-feed.service
+After=ariadnev-feed.service
+ConditionPathExists=%h/srv/ariadnev-feed/state/public-enabled
+
+[Service]
+Type=oneshot
+Environment=DOCKER_CONTEXT=default
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/systemctl is-active --quiet ariadnev-feed-firewall.service
+ExecStart=/usr/bin/docker compose -p ariadnev-feed start cloudflared
+ExecStop=/usr/bin/docker compose -p ariadnev-feed stop cloudflared
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=480
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

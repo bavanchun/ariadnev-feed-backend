@@ -2,8 +2,12 @@ using AriadnevFeed.AppHost;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 
-var useGitHubStandIn = args.Contains("--github-stand-in", StringComparer.Ordinal);
 var builder = DistributedApplication.CreateBuilder(args);
+var standInOptions = StandInOptions.Resolve(
+    args,
+    builder.Environment.EnvironmentName,
+    Environment.GetEnvironmentVariable);
+
 SecretParameterAliases.Apply(builder.Configuration, Environment.GetEnvironmentVariable);
 
 const string postgresImage = "pgvector/pgvector";
@@ -71,7 +75,7 @@ var api = builder.AddDotnetProject("api", "../AriadnevFeed.Api/AriadnevFeed.Api.
 
 api.WithEnvironment("Identity__Issuer", ReferenceExpression.Create($"{api.GetEndpoint("http")}/v1/"));
 
-if (useGitHubStandIn)
+if (standInOptions.UseGitHubStandIn)
 {
     var standInClientId = "ariadnev-dev-github-stand-in";
     var standInClientSecret = Guid.NewGuid().ToString("N");
@@ -91,6 +95,33 @@ if (useGitHubStandIn)
         .WithEnvironment("Identity__GitHub__AuthorizationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/authorize"))
         .WithEnvironment("Identity__GitHub__TokenEndpoint", ReferenceExpression.Create($"{standInEndpoint}/login/oauth/access_token"))
         .WithEnvironment("Identity__GitHub__UserInformationEndpoint", ReferenceExpression.Create($"{standInEndpoint}/user"));
+
+    if (standInOptions.DevelopmentAdmin)
+    {
+        // The stand-in asks which development account signs in, and the API gives its admin
+        // account the admin role at sign-in (Debug builds in Development only).
+        standIn.WithEnvironment("GitHubStandIn__OfferAdmin", "true");
+        api.WithEnvironment(
+            "Identity__DevelopmentAdminGitHubIds__0",
+            StandInOptions.DevelopmentAdminGitHubId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    if (standInOptions.SeedFeed)
+    {
+        ingestion.WaitFor(standIn)
+            .WithEnvironment("Ingestion__AllowPrivateAddresses", "true")
+            .WithEnvironment("Ingestion__Sources__1__Key", "stand-in-development-feed")
+            .WithEnvironment("Ingestion__Sources__1__Name", "Stand-in Development Feed")
+            .WithEnvironment("Ingestion__Sources__1__FeedUrl", ReferenceExpression.Create($"{standInEndpoint}/feeds/development.xml"))
+            .WithEnvironment("Ingestion__Sources__1__SiteUrl", "https://standin.example.com/")
+            .WithEnvironment("Ingestion__Sources__1__Language", "en")
+            .WithEnvironment("Ingestion__Sources__1__PollIntervalMinutes", "15")
+            .WithEnvironment("Ingestion__Sources__1__ApprovedOn", "2026-11-26")
+            .WithEnvironment("Ingestion__Sources__1__Licence", "CC0-1.0")
+            .WithEnvironment("Ingestion__Sources__1__TermsUrl", "https://standin.example.com/terms")
+            .WithEnvironment("Ingestion__Sources__1__ExcerptPermitted", "true")
+            .WithEnvironment("Ingestion__Sources__1__ExcerptMaxLength", "500");
+    }
 }
 else
 {

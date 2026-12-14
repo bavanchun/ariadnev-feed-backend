@@ -24,6 +24,8 @@ public sealed class GitHubStandInServer : IAsyncDisposable
 
     public Uri UserInformationEndpoint => new(BaseUri, "/user");
 
+    public Uri DevelopmentFeedEndpoint => new(BaseUri, "/feeds/development.xml");
+
     public static async Task<GitHubStandInServer> StartAsync(
         string? expectedClientId = null,
         string? expectedClientSecret = null,

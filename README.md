@@ -78,12 +78,12 @@ docker build --target api -t ariadnev-feed-api:local --build-arg REVISION="$(git
 docker build --target ingestion -t ariadnev-feed-ingestion:local --build-arg REVISION="$(git rev-parse HEAD)" --build-arg VERSION=local .
 ```
 
-- **Base image pins**: build and runtime stages pin exact MCR manifest-list digests (`mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d` for build/publish and `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra@sha256:cae5b962bfb786606def03d250c6a645cc98839095c89e806e4bd8978a68115b` for runtime). Update image pins by hand rather than automated dependency PRs: query the MCR OCI index digest with `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, update [Dockerfile](Dockerfile) (plus deploy manifests and the workspace dependency table), and verify locally.
+- **Base image pins**: build and runtime stages pin exact MCR manifest-list digests (`mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd` for build/publish and `mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled-extra@sha256:ec3eec864c197dc642d95cb0c5439cf4c8b8b2d12a1de3d93438580f3dace63e` for runtime). Update image pins by hand rather than automated dependency PRs: query the MCR OCI index digest with `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json" https://mcr.microsoft.com/v2/dotnet/<repo>/manifests/<tag>`, update [Dockerfile](Dockerfile) (plus deploy manifests and the workspace dependency table), and verify locally.
 - **Runtime user and health probe**: both targets run as the non-root `$APP_UID` (`1654`) user with no `HEALTHCHECK` instruction in [Dockerfile](Dockerfile) (Compose defines per-service healthchecks). Both host binaries support `--health-probe http://localhost:<port>/v1/health/ready`, exiting `0` on `200`, `1` on unhealthy or connection failure, and `2` on non-loopback or invalid probe URLs.
 
 ## Deploy
 
-Production and rehearsal deployments on the HP host run via Docker Compose with `ak`-managed secrets, verified pre-deploy PostgreSQL backups, atomic release symlink switches, user systemd supervision, and an explicit Cloudflare Tunnel kill switch; see [docs/runbooks/hosting-on-hp.md](docs/runbooks/hosting-on-hp.md) for host layout, safety rules, and lifecycle commands.
+Production and rehearsal deployments on the ASUS host run via Docker Compose with `ak`-managed secrets, verified pre-deploy PostgreSQL backups, atomic release symlink switches, user systemd supervision, and an explicit Cloudflare Tunnel kill switch; see [docs/runbooks/hosting-on-asus.md](docs/runbooks/hosting-on-asus.md) for host layout, safety rules, and lifecycle commands.
 
 ## Verify
 
@@ -97,7 +97,7 @@ bash tools/check-packages.sh
 bash tools/check-licences.sh
 ```
 
-Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`. Install `dotnet-ef` `10.0.15` once into `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.15 --tool-path .local/ef`) so `tools/check-migrations.sh` verifies every module `DbContext`. When adding a migration for a module, pass its context explicitly: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
+Building the API generates the [OpenAPI 3.1 contract](api/openapi/v1.json). Run integration tests with Docker running. The contract tests call oasdiff from `PATH`. Install `dotnet-ef` `10.0.16` once into `.local/ef` (`dotnet tool install dotnet-ef --version 10.0.16 --tool-path .local/ef`) so `tools/check-migrations.sh` verifies every module `DbContext`. When adding a migration for a module, pass its context explicitly: `dotnet ef migrations add <Name> --context <Context> --project src/AriadnevFeed.Infrastructure`.
 
 ## Messaging
 
@@ -148,7 +148,7 @@ Attribution is provided by the source name and the link to the original article 
   - `ariadnevfeed.ingestion.fetches` (counter, tag `outcome`: `updated`, `not_modified`, `failed`).
   - `ariadnevfeed.ingestion.entries_discovered` (counter): new or changed entries enqueued.
   - `ariadnevfeed.ingestion.entries_skipped` (counter): invalid entries skipped during parsing.
-- **Feed read-model metrics** (meter `AriadnevFeed.Feed`):
+- **Feed read-model metrics** (meter `AriadnevFeed.Feed`). Each counter moves only after the inbox transaction that applied the event commits, so a rolled-back delivery and its retries are not counted:
   - `ariadnevfeed.feed.items_created` (counter): new feed items stored in `feed.items`.
   - `ariadnevfeed.feed.items_revised` (counter): existing feed items updated by a newer changed revision.
   - `ariadnevfeed.feed.revisions_ignored` (counter): older or unchanged revisions ignored.
@@ -165,6 +165,20 @@ The API hosts an OpenID Connect provider under `/v1/` using OpenIddict and ASP.N
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in
+```
+
+- **Development feed seeding (`--seed-feed`)**: Development-only option (requires `--github-stand-in`; both options fail outside `Development`) that serves a 30-entry fixture RSS 2.0 feed from the stand-in at `/feeds/development.xml` and wires `AriadnevFeed.Ingestion` (`Ingestion:AllowPrivateAddresses=true`, source `stand-in-development-feed`) so `GET /v1/feed/items` spans two pages at the default `limit=20` with a `_links.next` cursor:
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
+```
+
+- **Development admin sign-in (`--dev-admin`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`) for trying and checking the admin screens locally. The stand-in's authorize page then asks which account signs in, `Development member` (GitHub id 900001, login `ariadnev-dev`) or `Development admin` (900002, `ariadnev-dev-admin`), and the API gives the admin account the `admin` role at sign-in, so `GET /v1/me` returns `"roles": ["admin"]` for it. The AppHost passes `Identity__DevelopmentAdminGitHubIds__0` to the API. The code that gives the role is compiled into Debug builds only (the container image is a Release build), runs only in `Development`, and only while the stand-in's user endpoint is configured; the API refuses to start when `Identity:DevelopmentAdminGitHubIds` is set in a Release build, outside `Development`, or without the stand-in, and logs a warning for every role it gives. The role stays in the local database until it is reset.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed --dev-admin
 ```
 
 - **Real GitHub sign-in (local development OAuth App)**: export `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GITHUB_OAUTH_CLIENT_SECRET` (or the `Parameters__*` POSIX aliases mapped by `SecretParameterAliases`) silently in your interactive shell, then start the AppHost:
@@ -212,7 +226,7 @@ All public REST endpoints live under `/v1`, honour `Accept` content negotiation 
 | `GET /v1` | none | Root resource advertising `_links.self`, templated `_links.feedItems`, `_links.me`, and `_links.openidConfiguration`. |
 | `GET /v1/feed/items` | none | Paginated feed item collection (`cursor`, `limit` 1–50, default 20) ordered newest first by `listedAt` then `id`, with `_embedded.items` and optional `_links.next`. |
 | `GET /v1/feed/items/{id}` | none | Feed item detail with `_embedded.source` (`_links.site` to the source site) and `_links.original` (`text/html`) to the publisher article. |
-| `GET /v1/me` | `Bearer` token (`api` scope) | Authenticated current user profile (`id`, `displayName`, `githubLogin`, `avatarUrl`, `_links.self`). |
+| `GET /v1/me` | `Bearer` token (`api` scope) | Authenticated current user profile (`id`, `displayName`, `githubLogin`, `avatarUrl`, `roles`, `_links.self`). `roles` lists the names of the roles the account holds in ordinal order and is empty for a member without one; nothing in production assigns a role yet. |
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'
@@ -230,9 +244,9 @@ NuGet dependency versions are in [Directory.Packages.props](Directory.Packages.p
 
 | Standalone dependency | Version | Licence |
 |---|---|---|
-| .NET SDK | 10.0.404, pinned in global.json | MIT |
+| .NET SDK | 10.0.405, pinned in global.json | MIT |
 | Aspire CLI | 17.0.0 | MIT |
-| dotnet-ef | 10.0.15 | MIT |
+| dotnet-ef | 10.0.16 | MIT |
 | PostgreSQL with pgvector | PostgreSQL 18, pgvector 0.8.7 | PostgreSQL |
 | Valkey | 9.2.0 | BSD-3-Clause |
 | RabbitMQ management | 4.3.7 | MPL-2.0 |
