@@ -107,14 +107,14 @@ public sealed class DevelopmentAdminBundleTests
             .ToArray();
         Assert.NotEmpty(users);
 
-        var outside = users.SelectMany(path => MentionsOutsideDebugBlocks(path)).ToArray();
+        var outside = users.SelectMany(path => MentionsOutsideDebugBlocks(path, GrantTypeName)).ToArray();
         Assert.Empty(outside);
     }
 
     // Each open #if records whether its current branch is compiled only in Debug builds: the
     // branch of `#if DEBUG`, or the #else of `#if !DEBUG`. A line counts as Debug-only when any
     // enclosing branch is.
-    private static IEnumerable<string> MentionsOutsideDebugBlocks(string path)
+    internal static IEnumerable<string> MentionsOutsideDebugBlocks(string path, string typeName)
     {
         var branches = new Stack<(bool Debug, bool Negated)>();
         var lines = File.ReadAllLines(path);
@@ -144,7 +144,7 @@ public sealed class DevelopmentAdminBundleTests
                 branches.Pop();
             }
             else if (!branches.Any(static branch => branch.Debug) &&
-                line.Contains(GrantTypeName, StringComparison.Ordinal))
+                line.Contains(typeName, StringComparison.Ordinal))
             {
                 yield return $"{Path.GetRelativePath(Root, path)}:{index + 1}";
             }

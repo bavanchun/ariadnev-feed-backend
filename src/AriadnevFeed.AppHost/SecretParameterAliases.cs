@@ -9,6 +9,7 @@ internal static class SecretParameterAliases
         ("Parameters:web-client-secret", ["Parameters__web_client_secret", "ARIADNEV_WEB_CLIENT_SECRET"]),
         ("Parameters:github-client-id", ["Parameters__github_client_id", "GITHUB_OAUTH_CLIENT_ID"]),
         ("Parameters:github-client-secret", ["Parameters__github_client_secret", "GITHUB_OAUTH_CLIENT_SECRET"]),
+        ("Parameters:github-api-token", ["Parameters__github_api_token", "GITHUB_API_TOKEN"]),
     ];
 
     public static void Apply(IConfigurationManager configuration, Func<string, string?> getEnvironmentVariable)

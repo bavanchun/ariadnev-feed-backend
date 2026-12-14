@@ -220,6 +220,8 @@ services:
       HealthPort: "18082"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-lgtm:4318"
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+      Repositories__Collection__Enabled: "true"
+      Repositories__Archive__Enabled: "true"
     secrets:
       - source: platform_connection_string
         target: ConnectionStrings__platform
@@ -227,6 +229,8 @@ services:
         target: ConnectionStrings__broker
       - source: valkey_connection_string
         target: ConnectionStrings__valkey
+      - source: github_api_token
+        target: Repositories__GitHub__Token
     healthcheck:
       test: ["CMD", "dotnet", "AriadnevFeed.Ingestion.dll", "--health-probe", "http://localhost:18082/v1/health/ready"]
       interval: 10s
@@ -404,6 +408,8 @@ secrets:
     environment: DEPLOY_GITHUB_CLIENT_ID
   github_client_secret:
     environment: DEPLOY_GITHUB_CLIENT_SECRET
+  github_api_token:
+    environment: DEPLOY_GITHUB_API_TOKEN
   cloudflare_tunnel_token:
     environment: DEPLOY_CLOUDFLARE_TUNNEL_TOKEN
   identity_signing_pfx_previous:

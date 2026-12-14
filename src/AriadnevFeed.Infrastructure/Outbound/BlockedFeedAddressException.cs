@@ -1,6 +1,6 @@
-namespace AriadnevFeed.Infrastructure.Ingestion;
+namespace AriadnevFeed.Infrastructure.Outbound;
 
-internal sealed class BlockedFeedAddressException : Exception
+public sealed class BlockedFeedAddressException : Exception
 {
     public BlockedFeedAddressException()
     {

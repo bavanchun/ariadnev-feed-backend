@@ -152,6 +152,43 @@ Attribution is provided by the source name and the link to the original article 
   - `ariadnevfeed.feed.items_created` (counter): new feed items stored in `feed.items`.
   - `ariadnevfeed.feed.items_revised` (counter): existing feed items updated by a newer changed revision.
   - `ariadnevfeed.feed.revisions_ignored` (counter): older or unchanged revisions ignored.
+- **GitHub client metrics** (meter `AriadnevFeed.Repositories`):
+  - `ariadnevfeed.repositories.github.requests` (counter, tags `api` = `graphql`/`search` and `outcome` = `ok`/`rate_limited`/`failed`).
+  - `ariadnevfeed.repositories.github.points_remaining` (gauge): GraphQL points left in the hourly window.
+  - `ariadnevfeed.repositories.github.token_expires_in_days` (gauge): reported only when GitHub sends the token expiry header.
+- **Collection metrics** (same meter):
+  - `ariadnevfeed.repositories.candidates` (counter, tags `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, and `reason` when skipped).
+  - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, 0 to 1), `ariadnevfeed.repositories.sweep_duration` (histogram, seconds) and `ariadnevfeed.repositories.partition_failures` (counter).
+  - `ariadnevfeed.repositories.rankings_published` and `ariadnevfeed.repositories.ranking_eligible` (counter and gauge, tag `period` = `day`/`week`/`month`), `ariadnevfeed.repositories.last_publication_age` (gauge, seconds since the latest ranking was published) and `ariadnevfeed.repositories.rankings_late` (counter).
+
+## GitHub API access
+
+The Ingestion host reads public repositories from GitHub's GraphQL and Search APIs. It sends one request at a time, stops while fewer than `Repositories:GitHub:PointReserve` (default 500) GraphQL points would be left, waits out secondary limits, connects through `AddressGuard`, follows no redirect and reads at most 5 MiB of an answer. `Repositories:Collection:Enabled` is off by default; Compose and the AppHost turn it on, and the host then refuses to start without a token. Outside `Development` the API address can only be `https://api.github.com/`. `Repositories:ExcludedRepositories` lists `owner/name` entries that must never be tracked ([Repository collection](#repository-collection)).
+
+The token is a fine-grained personal access token with read-only access to public repositories and an expiry date, named `GITHUB_API_TOKEN`. Only the Ingestion host receives it. With `--github-stand-in` the AppHost makes up a development value and points Ingestion at the stand-in, so no real token is needed. Without the stand-in, export it silently before starting Aspire:
+
+```bash
+IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
+```
+
+To rotate it, create the new token in GitHub, store it under the same vault reference, redeploy, confirm that `ariadnevfeed.repositories.github.requests` counts `ok` outcomes, then revoke the old token. The [hosting runbook](docs/runbooks/hosting-on-asus.md#rotation-per-secret-class) gives the deployed steps.
+
+## Repository collection
+
+With `Repositories:Collection:Enabled`, the Ingestion host runs these jobs in order, checking every minute. Days are UTC days. Each run is claimed by one row in `repositories.job_runs`, so a second instance does not repeat it; a run that failed or is incomplete is retried after 15 minutes, and one whose host stopped reporting is taken over after two hours.
+
+1. Make the `star_snapshots` partitions of this month and the next two.
+2. Search GitHub for repositories created in the last 30 days with at least 50 stars, and pushed in the last 7 days with at least 500 (`Repositories:Discovery`). Forks, archived, disabled, mirrored and excluded repositories are never tracked, and at most `Repositories:Discovery:Cap` (50,000) are active.
+3. With `Repositories:Archive:Enabled`, from 01:00, count the previous day's watch events in [GH Archive](https://www.gharchive.org/) and admit repositories with at least 5 of them and 50 stars.
+4. Store one star and fork count for every active repository.
+5. Apply the exclusion list, pause repositories that gained fewer than 10 stars in 30 days after 60 days of tracking (`Repositories:Eviction`), delete the snapshots of repositories gone for 30 days, and keep only Mondays in months older than 13 months. A top-1,000 place keeps a repository from being paused or displaced only while it is within the last 30 days.
+6. Rank star growth over the last 1, 7 and 30 days, store the top 1,000 of each and record one publication for the day. A window is published only when the day it starts on has star counts, so the monthly ranking appears after 30 days. The job waits until 99% of active repositories have today's count, trying again every 15 minutes; from 06:00 it publishes what was collected and counts it as late.
+
+A paused repository is collected again when a search or GH Archive finds it with at least `Repositories:Eviction:PauseBelowGain` (10) more stars than were last read before the pause. It takes a place under the cap like a new candidate and keeps its history.
+
+An entry in `Repositories:ExcludedRepositories` matches a repository's current name, and for a tracked repository also a former one. The first time a listed name is a candidate, the repository is stored as `excluded`, so the exclusion holds after a rename; it takes no place under the cap. Removing the entry does not lift the exclusion. To restore such a repository, take a database backup and then change its `state` in `repositories.repositories` by hand.
+
+Compose turns on both the collection and the archive; set `Repositories__Archive__Enabled=false` to stop reading GH Archive alone, or `Repositories__Collection__Enabled=false` to stop all six jobs.
 
 ## Sign-in
 
@@ -159,7 +196,7 @@ The API hosts an OpenID Connect provider under `/v1/` using OpenIddict and ASP.N
 
 - **Local browser rule**: `__Host-` cookies require `Secure`. Chromium and Firefox accept `Secure` cookies on `http://localhost`; Safari does not. Use Chromium or Firefox for local sign-in.
 - **Never use production credentials with the local AppHost**: deployed and production environments use their own dedicated OAuth and client credentials that are never entered on a development machine. Use only disposable local or development credentials with the AppHost.
-- **Supplying credentials via shell-exported environment variables**: `SecretParameterAliases` maps POSIX environment variables onto the AppHost parameters (`Parameters:web-client-secret` from `Parameters__web_client_secret` or `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` from `Parameters__github_client_id` or `GITHUB_OAUTH_CLIENT_ID`, and `Parameters:github-client-secret` from `Parameters__github_client_secret` or `GITHUB_OAUTH_CLIENT_SECRET`) whenever the corresponding `Parameters:*` setting is unset. Export the required variables silently in your own interactive shell before starting Aspire. **Never type secret values into the Aspire dashboard parameter prompt**, because the dashboard prompt persists entered values on disk.
+- **Supplying credentials via shell-exported environment variables**: `SecretParameterAliases` maps POSIX environment variables onto the AppHost parameters (`Parameters:web-client-secret` from `Parameters__web_client_secret` or `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` from `Parameters__github_client_id` or `GITHUB_OAUTH_CLIENT_ID`, `Parameters:github-client-secret` from `Parameters__github_client_secret` or `GITHUB_OAUTH_CLIENT_SECRET`, and `Parameters:github-api-token` from `Parameters__github_api_token` or `GITHUB_API_TOKEN`) whenever the corresponding `Parameters:*` setting is unset. Export the required variables silently in your own interactive shell before starting Aspire. **Never type secret values into the Aspire dashboard parameter prompt**, because the dashboard prompt persists entered values on disk.
 - **Development sign-in (GitHub stand-in)**: starts a local GitHub stand-in server (Development only; the API refuses to start outside Development when any `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` override is set) that signs in a fixed development member without requiring a GitHub OAuth App. Exporting `ARIADNEV_WEB_CLIENT_SECRET` (or `Parameters__web_client_secret`) silently in your interactive shell and passing `-- --github-stand-in` starts the AppHost without a dashboard parameter prompt and without writing a `Parameters:web-client-secret` key under `~/.aspire/secrets/`:
 
 ```bash
@@ -174,6 +211,13 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
 ```
 
+- **Development repository history (`--seed-repositories`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`, and compiled into Debug builds only) that tracks the stand-in's repositories and writes 40 days of made-up star counts for them, which today's sweep continues. The jobs' rows in `repositories.job_runs` then end as `succeeded`. While it is active, `POST /development/repositories/next-day` on the Ingestion health listener (port 18082) adds one more day of counts and publishes its rankings.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-repositories
+```
+
 - **Development admin sign-in (`--dev-admin`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`) for trying and checking the admin screens locally. The stand-in's authorize page then asks which account signs in, `Development member` (GitHub id 900001, login `ariadnev-dev`) or `Development admin` (900002, `ariadnev-dev-admin`), and the API gives the admin account the `admin` role at sign-in, so `GET /v1/me` returns `"roles": ["admin"]` for it. The AppHost passes `Identity__DevelopmentAdminGitHubIds__0` to the API. The code that gives the role is compiled into Debug builds only (the container image is a Release build), runs only in `Development`, and only while the stand-in's user endpoint is configured; the API refuses to start when `Identity:DevelopmentAdminGitHubIds` is set in a Release build, outside `Development`, or without the stand-in, and logs a warning for every role it gives. The role stays in the local database until it is reset.
 
 ```bash
@@ -181,12 +225,13 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed --dev-admin
 ```
 
-- **Real GitHub sign-in (local development OAuth App)**: export `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, and `GITHUB_OAUTH_CLIENT_SECRET` (or the `Parameters__*` POSIX aliases mapped by `SecretParameterAliases`) silently in your interactive shell, then start the AppHost:
+- **Real GitHub sign-in (local development OAuth App)**: export `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, and `GITHUB_API_TOKEN` (or the `Parameters__*` POSIX aliases mapped by `SecretParameterAliases`) silently in your interactive shell, then start the AppHost:
 
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 IFS= read -r -s GITHUB_OAUTH_CLIENT_ID && export GITHUB_OAUTH_CLIENT_ID
 IFS= read -r -s GITHUB_OAUTH_CLIENT_SECRET && export GITHUB_OAUTH_CLIENT_SECRET
+IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
 
@@ -202,7 +247,7 @@ import json, pathlib, shutil
 home = pathlib.Path.home()
 for marker in (home / ".aspire/dashboard/runs").glob("*/AriadnevFeed-*"):
     shutil.rmtree(marker.parent, ignore_errors=True)
-keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret"}
+keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret", "Parameters:github-api-token"}
 for folder in (home / ".aspire/secrets").glob("apphost-*"):
     for f in folder.glob("*.json"):
         try:

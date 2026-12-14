@@ -107,6 +107,9 @@ main() {
   local backup_dir="${HOME}/srv/ariadnev-feed/backups"
   local dump_file=""
   local schemas_csv="platform,feed,identity,ingestion"
+  # Added after the first release: a dump taken before its first migration lacks it.
+  local -a later_schemas=(repositories)
+  local default_schemas="true"
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -128,6 +131,7 @@ main() {
       --schemas)
         [[ $# -ge 2 ]] || usage
         schemas_csv="$2"
+        default_schemas="false"
         shift 2
         ;;
       -h|--help)
@@ -199,6 +203,19 @@ main() {
     "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
 
   docker exec -i "$THROWAWAY_CID" pg_restore -U postgres --no-owner --exit-on-error -d platform < "$dump_file"
+
+  if [[ "$default_schemas" == "true" ]]; then
+    local present
+    for schema in "${later_schemas[@]}"; do
+      present="$(docker exec "$THROWAWAY_CID" psql -U postgres -d platform -v ON_ERROR_STOP=1 -tAc \
+        "SELECT 1 FROM pg_namespace WHERE nspname = '${schema}';")"
+      if [[ -n "$present" ]]; then
+        schemas+=("$schema")
+      else
+        printf '%s: not in this dump, not checked\n' "$schema"
+      fi
+    done
+  fi
 
   local live_pg_ctr
   live_pg_ctr="$(resolve_running_postgres "$project")"

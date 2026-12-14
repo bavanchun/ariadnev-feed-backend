@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
-namespace AriadnevFeed.Infrastructure.Ingestion;
+namespace AriadnevFeed.Infrastructure.Outbound;
 
 public static class AddressGuard
 {
@@ -93,7 +93,7 @@ public static class AddressGuard
         ArgumentNullException.ThrowIfNull(connector);
         if (addresses.Count == 0)
         {
-            throw new BlockedFeedAddressException("Feed host resolved to no network addresses.");
+            throw new BlockedFeedAddressException("Outbound host resolved to no network addresses.");
         }
 
         if (!allowPrivateAddresses)

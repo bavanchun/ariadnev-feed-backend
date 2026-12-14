@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-asus.md
-source_sha256: b4e372d8fabf41d4cea1c34cfcd36d0e0be492791e28445c5db0b274b6cca6c2
+source_sha256: d398fe93033afb48d9880e3da558a64b15eae1f1f9ee55fa3ce91b10359c6fec
 ---
 
 # Vận hành backend trên máy ASUS
@@ -70,10 +70,11 @@ Lần triển khai đầu tiên trên ASUS dùng PostgreSQL rỗng và tag đã 
 - **Production**: tiền tố `ARIADNEV_PROD_`, môi trường vault `production`.
 - **Diễn tập**: tiền tố `ARIADNEV_REHEARSAL_`, môi trường vault `development`.
 
-Các tham chiếu phát triển cục bộ của AppHost (`ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`) không bao giờ được dùng cho hai project trên. Tuyệt đối không in, ghi log hoặc commit giá trị bí mật.
+Các tham chiếu phát triển cục bộ của AppHost (`ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `GITHUB_API_TOKEN`) không bao giờ được dùng cho hai project trên. Tuyệt đối không in, ghi log hoặc commit giá trị bí mật.
 
 - **Hậu tố bắt buộc**: `POSTGRES_SUPERUSER_PASSWORD`, `POSTGRES_APP_PASSWORD`, `PLATFORM_CONNECTION_STRING`, `RABBITMQ_PASSWORD`, `BROKER_CONNECTION_STRING`, `VALKEY_PASSWORD`, `VALKEY_CONNECTION_STRING`, `WEB_CLIENT_SECRET`, `IDENTITY_SIGNING_PFX`, `IDENTITY_SIGNING_PFX_PASSWORD`, `IDENTITY_ENCRYPTION_PFX`, `IDENTITY_ENCRYPTION_PFX_PASSWORD`, `DATA_PROTECTION_PFX`, `DATA_PROTECTION_PFX_PASSWORD`.
-- **Hậu tố tùy chọn**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`.
+- **Hậu tố tùy chọn**: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_API_TOKEN`, `CLOUDFLARE_TUNNEL_TOKEN`.
+- **Token GitHub API**: Compose bật việc thu thập repository cho `ingestion`, và khi đó service này từ chối khởi động nếu thiếu token. Hãy lưu `<prefix>GITHUB_API_TOKEN` trước khi triển khai bản phát hành có cấu hình này. Đó là fine-grained personal access token chỉ có quyền đọc repository công khai và có ngày hết hạn, chỉ được mount vào `ingestion`.
 - **Slot xoay vòng chứng chỉ (chỉ có trong thời gian chuyển tiếp)**: `IDENTITY_SIGNING_PFX_PREVIOUS`, `IDENTITY_SIGNING_PFX_PREVIOUS_PASSWORD`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS`, `IDENTITY_ENCRYPTION_PFX_PREVIOUS_PASSWORD`, `DATA_PROTECTION_PFX_PREVIOUS`, `DATA_PROTECTION_PFX_PREVIOUS_PASSWORD`.
 
 Compose gắn các bí mật từ biến môi trường `DEPLOY_<suffix>` thành tệp dưới `/run/secrets/`. Vì Docker Compose 5.6.1 từ chối bí mật nguồn `environment:` khi đặt `read_only: true`, các dịch vụ nhận bí mật đặt `read_only: false` nhưng vẫn giữ `no-new-privileges:true` (trong đó `api`, `ingestion`, `migrate`, `valkey` và `cloudflared` giữ thêm `cap_drop: [ALL]`, `tmpfs: [/tmp]` và UID không phải root, còn `postgres` và `rabbitmq` hạ quyền bên trong entrypoint). Hai host .NET nạp `/run/secrets/` qua `SecretsDirectory=/run/secrets`, còn entrypoint của `rabbitmq` ghi `/etc/rabbitmq/conf.d/20-secrets.conf` (`umask 077`, `chown rabbitmq:rabbitmq`) từ `/run/secrets/`.
@@ -92,7 +93,7 @@ bash deploy/host/provision-secrets.sh --prefix ARIADNEV_REHEARSAL_ --environment
 bash deploy/host/provision-secrets.sh --prefix ARIADNEV_PROD_ --environment production
 ```
 
-Script kiểm tra sự tồn tại bằng `ak secrets get <ref> --json` (chỉ đọc metadata, không dùng `--reveal`), không bao giờ ghi đè tham chiếu đã có, và chỉ in `<ref> stored` hoặc `<ref> exists`. Các thông tin xác thực ngoài tùy chọn (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`) được nhập tương tác bằng `ak secrets set <PREFIX><SUFFIX> --environment <ENV>` tại dấu nhắc ẩn.
+Script kiểm tra sự tồn tại bằng `ak secrets get <ref> --json` (chỉ đọc metadata, không dùng `--reveal`), không bao giờ ghi đè tham chiếu đã có, và chỉ in `<ref> stored` hoặc `<ref> exists`. Các thông tin xác thực ngoài tùy chọn (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_API_TOKEN`, `CLOUDFLARE_TUNNEL_TOKEN`) được nhập tương tác bằng `ak secrets set <PREFIX><SUFFIX> --environment <ENV>` tại dấu nhắc ẩn.
 
 ### Quy trình xoay vòng theo từng loại bí mật
 
@@ -129,6 +130,11 @@ Dùng `--prefix ARIADNEV_PROD_ --environment production --project production` (v
      (Dùng `IDENTITY_ENCRYPTION_PFX` hoặc `DATA_PROTECTION_PFX` cho các loại còn lại.)
   2. Triển khai lại bằng `compose-up.sh` để các host đang chạy chấp nhận cả `current` lẫn `previous`. Khi xoay vòng `IDENTITY_SIGNING_PFX`, kiểm tra `api` vẫn khỏe mạnh và `/v1/.well-known/jwks` công bố hai khóa ký.
   3. Giữ slot `_PREVIOUS` cho tới khi mọi token/khóa cấp theo chứng chỉ cũ hết hiệu lực (14 ngày theo vòng đời refresh token đối với encryption, vòng đời ID token cộng thời gian cache JWKS đối với signing, và tới khi các khóa Data Protection mã hóa bằng chứng chỉ cũ đã xoay vòng/hết hạn), sau đó xóa các tham chiếu `_PREVIOUS` và triển khai lại một lần nữa.
+
+- **`GITHUB_API_TOKEN`**:
+  1. Trước khi token hiện tại hết hạn (`ariadnevfeed.repositories.github.token_expires_in_days`, khi GitHub có báo), tạo một fine-grained token mới trên tài khoản máy, chỉ có quyền đọc repository công khai và có ngày hết hạn.
+  2. Lưu token tại dấu nhắc ẩn bằng `ak secrets set <PREFIX>GITHUB_API_TOKEN --environment <ENV> --force`, rồi triển khai lại bằng `compose-up.sh`.
+  3. Xác nhận `ariadnevfeed.repositories.github.requests` có đếm kết quả `ok`, rồi thu hồi token cũ trên GitHub.
 
 Xoay vòng `WEB_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` và `CLOUDFLARE_TUNNEL_TOKEN` bằng cách cập nhật tham chiếu tương ứng trong `ak` (cùng phía client/nhà cung cấp tương ứng nếu có) rồi triển khai lại qua `compose-up.sh`.
 
@@ -215,7 +221,7 @@ bash deploy/host/restore.sh <dump-file> --confirm-production-restore --project a
 ### Kiểm tra khôi phục hằng tuần và theo dõi
 
 - **Lịch kiểm tra hằng tuần**: `ariadnev-feed-restore-check.timer` chạy vào Chủ nhật hằng tuần lúc `04:30 Asia/Saigon` (`ariadnev-feed-restore-check.service` thực thi `deploy/host/verify-restore.sh --project ariadnev-feed`).
-- **Phạm vi kiểm tra**: `verify-restore.sh` xác thực mã kiểm tra `.dump.sha256` của bản sao lưu mới nhất, khôi phục vào một container `pgvector` tạm thời chạy ngoại tuyến (`--network none`), giới hạn bộ nhớ và không gắn volume, kiểm tra bảng `__ef_migrations` trong `platform`, `feed`, `identity` và `ingestion` đều có ít nhất một dòng (khớp với cơ sở dữ liệu đang chạy nếu stack đang hoạt động), đồng thời chỉ in số lượng bản ghi tổng hợp (`feed.items`, `feed.sources` và người dùng `identity`).
+- **Phạm vi kiểm tra**: `verify-restore.sh` xác thực mã kiểm tra `.dump.sha256` của bản sao lưu mới nhất, khôi phục vào một container `pgvector` tạm thời chạy ngoại tuyến (`--network none`), giới hạn bộ nhớ và không gắn volume, kiểm tra bảng `__ef_migrations` trong `platform`, `feed`, `identity` và `ingestion` đều có ít nhất một dòng, và cả trong `repositories` khi bản sao lưu có schema đó (khớp với cơ sở dữ liệu đang chạy nếu stack đang hoạt động), đồng thời chỉ in số lượng bản ghi tổng hợp (`feed.items`, `feed.sources` và người dùng `identity`). Bản sao lưu được tạo trước migration đầu tiên của `repositories` không có schema này; script báo là không kiểm tra schema đó thay vì báo lỗi.
 - **Kiểm tra kết quả và lỗi**:
   ```bash
   systemctl --user --failed

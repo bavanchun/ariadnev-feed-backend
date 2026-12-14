@@ -2,6 +2,7 @@ using System.Net;
 using AriadnevFeed.Infrastructure.Feed;
 using AriadnevFeed.Infrastructure.Ingestion;
 using AriadnevFeed.Infrastructure.Platform;
+using AriadnevFeed.Infrastructure.Repositories;
 using AriadnevFeed.ServiceDefaults;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 
@@ -21,8 +22,16 @@ public static class IngestionHost
         builder.Services.AddPlatformMessaging();
         builder.Services.AddIngestionModule(builder.Configuration);
         builder.Services.AddFeedModule();
+        builder.Services.AddRepositoriesModule();
+        builder.Services.AddRepositoriesGitHubClient(builder.Configuration);
+        builder.Services.AddRepositoriesCollection();
         builder.Services.AddFeedConsumer();
         builder.Services.AddHostedService<SourcePollingService>();
+#if DEBUG
+        // Registered before the collection service, so the history exists before its first run.
+        DevelopmentRepositorySeeder.Register(builder.Services, builder.Environment, builder.Configuration);
+#endif
+        builder.Services.AddHostedService<RepositoryCollectionService>();
         builder.Services.AddGrpc();
         builder.Services.AddGrpcHealthChecks();
 
@@ -56,6 +65,9 @@ public static class IngestionHost
 
         app.MapGrpcHealthChecksService();
         app.MapGrpcService<StatusService>();
+#if DEBUG
+        DevelopmentRepositorySeeder.MapNextDay(app);
+#endif
         return app;
     }
 

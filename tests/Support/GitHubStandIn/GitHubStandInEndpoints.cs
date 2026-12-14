@@ -18,6 +18,16 @@ public static class GitHubStandInEndpoints
         app.MapPost("/login/oauth/authorize", (HttpContext context, CancellationToken ct) => HandleChoiceAsync(context, state, ct));
         app.MapPost("/login/oauth/access_token", (HttpContext context, CancellationToken ct) => HandleTokenAsync(context, state, ct));
         app.MapGet("/user", (HttpContext context) => HandleUser(context, state));
+        app.MapPost("/graphql", (HttpContext context, CancellationToken ct) =>
+            GitHubStandInRepositoryEndpoints.HandleGraphQlAsync(context, state, ct));
+        app.MapGet("/search/repositories", (HttpContext context, CancellationToken ct) =>
+            GitHubStandInRepositoryEndpoints.HandleSearchAsync(context, state, ct));
+        app.MapGet("/gharchive/{file}", (string file) =>
+            state.ArchiveFiles.TryGetValue(file, out var content)
+                ? Results.Bytes(content, "application/gzip")
+                : Results.NotFound());
+        app.MapGet("/development/star-history", () => Results.Json(state.Repositories.Select(repository =>
+            new { nodeId = repository.NodeId, stars = RepositoryFixtures.StarSeries(repository) })));
         return app;
     }
 

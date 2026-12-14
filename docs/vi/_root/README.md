@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: dc0211409935bf7b609e2a2129387cb025b398512ce2a7f980f48c5908e9d4ff
+source_sha256: ab9cab6e79f46b579b36a94061bb94f9f5a84c60603fa228c77921ad6a50590f
 ---
 
 # Backend AriadnevFeed
@@ -157,6 +157,43 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
   - `ariadnevfeed.feed.items_created` (counter): số mục tin mới được lưu vào `feed.items`.
   - `ariadnevfeed.feed.items_revised` (counter): số mục tin hiện có được cập nhật từ phiên bản mới hơn có thay đổi.
   - `ariadnevfeed.feed.revisions_ignored` (counter): số phiên bản cũ hơn hoặc không thay đổi bị bỏ qua.
+- **Chỉ số của client GitHub** (meter `AriadnevFeed.Repositories`):
+  - `ariadnevfeed.repositories.github.requests` (counter, tag `api` = `graphql`/`search` và `outcome` = `ok`/`rate_limited`/`failed`).
+  - `ariadnevfeed.repositories.github.points_remaining` (gauge): số điểm GraphQL còn lại trong cửa sổ một giờ.
+  - `ariadnevfeed.repositories.github.token_expires_in_days` (gauge): chỉ ghi nhận khi GitHub gửi header hạn của token.
+- **Metric thu thập repository** (cùng meter):
+  - `ariadnevfeed.repositories.candidates` (counter, tag `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, và `reason` khi bị bỏ qua).
+  - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, từ 0 đến 1), `ariadnevfeed.repositories.sweep_duration` (histogram, giây) và `ariadnevfeed.repositories.partition_failures` (counter).
+  - `ariadnevfeed.repositories.rankings_published` và `ariadnevfeed.repositories.ranking_eligible` (counter và gauge, tag `period` = `day`/`week`/`month`), `ariadnevfeed.repositories.last_publication_age` (gauge, số giây từ lần công bố bảng xếp hạng gần nhất) và `ariadnevfeed.repositories.rankings_late` (counter).
+
+## Truy cập GitHub API
+
+Host Ingestion đọc các repository công khai qua GraphQL API và Search API của GitHub. Host gửi mỗi lần một yêu cầu, tạm dừng khi số điểm GraphQL còn lại sẽ xuống dưới `Repositories:GitHub:PointReserve` (mặc định 500), chờ hết các giới hạn phụ, kết nối qua `AddressGuard`, không theo chuyển hướng và đọc tối đa 5 MiB mỗi phản hồi. `Repositories:Collection:Enabled` mặc định tắt; Compose và AppHost bật giá trị này, và khi đó host từ chối khởi động nếu thiếu token. Ngoài môi trường `Development`, địa chỉ API chỉ được là `https://api.github.com/`. `Repositories:ExcludedRepositories` liệt kê các mục `owner/name` không bao giờ được theo dõi ([Thu thập repository](#thu-thập-repository)).
+
+Token là fine-grained personal access token chỉ có quyền đọc repository công khai và có ngày hết hạn, mang tên `GITHUB_API_TOKEN`. Chỉ host Ingestion nhận token. Với `--github-stand-in`, AppHost tự tạo một giá trị phát triển và trỏ Ingestion vào stand-in nên không cần token thật. Khi không dùng stand-in, hãy export âm thầm trước khi khởi chạy Aspire:
+
+```bash
+IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
+```
+
+Để xoay vòng, tạo token mới trên GitHub, lưu vào đúng tham chiếu vault cũ, triển khai lại, xác nhận `ariadnevfeed.repositories.github.requests` có đếm kết quả `ok`, rồi thu hồi token cũ. [Runbook vận hành](../runbooks/hosting-on-asus.md#xoay-vòng-theo-từng-loại-bí-mật) ghi các bước cho môi trường triển khai.
+
+## Thu thập repository
+
+Khi bật `Repositories:Collection:Enabled`, host Ingestion chạy lần lượt các job dưới đây, mỗi phút kiểm tra một lần. Ngày tính theo UTC. Mỗi lần chạy được giữ chỗ bằng một dòng trong `repositories.job_runs`, nên instance thứ hai không chạy lại; lần chạy thất bại hoặc chưa xong được thử lại sau 15 phút, và lần chạy mà host ngừng báo tin được host khác nhận sau hai giờ.
+
+1. Tạo các phân vùng `star_snapshots` cho tháng này và hai tháng tiếp theo.
+2. Tìm trên GitHub các repository tạo trong 30 ngày qua có ít nhất 50 sao, và có push trong 7 ngày qua với ít nhất 500 sao (`Repositories:Discovery`). Repository fork, đã lưu trữ, bị vô hiệu hóa, mirror hoặc nằm trong danh sách loại trừ không bao giờ được theo dõi, và nhiều nhất `Repositories:Discovery:Cap` (50.000) repository ở trạng thái hoạt động.
+3. Khi bật `Repositories:Archive:Enabled`, từ 01:00, đếm sự kiện watch của ngày hôm trước trong [GH Archive](https://www.gharchive.org/) và nhận các repository có ít nhất 5 sự kiện và 50 sao.
+4. Lưu một số sao và số fork cho mỗi repository đang hoạt động.
+5. Áp dụng danh sách loại trừ, tạm dừng repository tăng chưa tới 10 sao trong 30 ngày sau 60 ngày theo dõi (`Repositories:Eviction`), xóa snapshot của repository đã biến mất 30 ngày, và chỉ giữ ngày thứ Hai trong các tháng cũ hơn 13 tháng. Một vị trí trong top 1.000 chỉ giữ repository khỏi bị tạm dừng hoặc bị thay thế khi vị trí đó nằm trong 30 ngày gần nhất.
+6. Xếp hạng mức tăng sao trong 1, 7 và 30 ngày gần nhất, lưu 1.000 vị trí đầu của mỗi kỳ và ghi một lần công bố cho ngày đó. Một kỳ chỉ được công bố khi ngày bắt đầu của kỳ có số sao, nên bảng xếp hạng tháng xuất hiện sau 30 ngày. Job chờ đến khi 99% repository đang hoạt động có số sao của hôm nay, thử lại sau mỗi 15 phút; từ 06:00 job công bố phần đã thu thập được và đếm là công bố trễ.
+
+Một repository đang tạm dừng được thu thập trở lại khi tìm kiếm hoặc GH Archive thấy nó có nhiều hơn số sao đọc lần cuối trước khi tạm dừng ít nhất `Repositories:Eviction:PauseBelowGain` (10) sao. Nó chiếm một chỗ dưới giới hạn như một ứng viên mới và giữ nguyên lịch sử.
+
+Một mục trong `Repositories:ExcludedRepositories` khớp với tên hiện tại của repository, và với repository đã được theo dõi thì khớp cả tên cũ. Lần đầu một tên trong danh sách trở thành ứng viên, repository được lưu với trạng thái `excluded`, nên việc loại trừ vẫn giữ sau khi đổi tên; nó không chiếm chỗ dưới giới hạn. Xóa mục khỏi danh sách không gỡ trạng thái loại trừ. Muốn khôi phục repository đó, hãy sao lưu cơ sở dữ liệu rồi tự sửa `state` của nó trong `repositories.repositories`.
+
+Compose bật cả việc thu thập lẫn GH Archive; đặt `Repositories__Archive__Enabled=false` để chỉ ngừng đọc GH Archive, hoặc `Repositories__Collection__Enabled=false` để dừng cả sáu job.
 
 ## Đăng nhập
 
@@ -164,7 +201,7 @@ API vận hành nhà cung cấp OpenID Connect dưới `/v1/` bằng OpenIddict 
 
 - **Quy tắc trình duyệt ở máy local**: cookie có tiền tố `__Host-` yêu cầu `Secure`. Chromium và Firefox chấp nhận cookie `Secure` trên `http://localhost`; Safari thì không. Hãy dùng Chromium hoặc Firefox khi đăng nhập ở máy local.
 - **Không bao giờ dùng thông tin xác thực production với AppHost ở máy local**: các môi trường đã triển khai và môi trường production dùng thông tin OAuth và client riêng biệt, không bao giờ được nhập trên máy phát triển. Chỉ dùng thông tin xác thực cục bộ hoặc dành cho môi trường phát triển khi chạy AppHost.
-- **Cung cấp thông tin xác thực qua biến môi trường xuất trong shell**: `SecretParameterAliases` ánh xạ các biến môi trường POSIX sang các tham số của AppHost (`Parameters:web-client-secret` từ `Parameters__web_client_secret` hoặc `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` từ `Parameters__github_client_id` hoặc `GITHUB_OAUTH_CLIENT_ID`, và `Parameters:github-client-secret` từ `Parameters__github_client_secret` hoặc `GITHUB_OAUTH_CLIENT_SECRET`) khi cấu hình `Parameters:*` tương ứng chưa được đặt. Hãy xuất âm thầm các biến cần thiết trong shell tương tác của chính bạn trước khi khởi chạy Aspire. **Không bao giờ nhập giá trị bí mật vào hộp thoại nhập tham số trên dashboard Aspire**, vì hộp thoại dashboard sẽ lưu giá trị đã nhập xuống ổ đĩa.
+- **Cung cấp thông tin xác thực qua biến môi trường xuất trong shell**: `SecretParameterAliases` ánh xạ các biến môi trường POSIX sang các tham số của AppHost (`Parameters:web-client-secret` từ `Parameters__web_client_secret` hoặc `ARIADNEV_WEB_CLIENT_SECRET`, `Parameters:github-client-id` từ `Parameters__github_client_id` hoặc `GITHUB_OAUTH_CLIENT_ID`, `Parameters:github-client-secret` từ `Parameters__github_client_secret` hoặc `GITHUB_OAUTH_CLIENT_SECRET`, và `Parameters:github-api-token` từ `Parameters__github_api_token` hoặc `GITHUB_API_TOKEN`) khi cấu hình `Parameters:*` tương ứng chưa được đặt. Hãy xuất âm thầm các biến cần thiết trong shell tương tác của chính bạn trước khi khởi chạy Aspire. **Không bao giờ nhập giá trị bí mật vào hộp thoại nhập tham số trên dashboard Aspire**, vì hộp thoại dashboard sẽ lưu giá trị đã nhập xuống ổ đĩa.
 - **Đăng nhập phát triển (máy chủ giả lập GitHub)**: khởi động máy chủ giả lập GitHub cục bộ (chỉ dùng trong môi trường Development; API từ chối khởi động ngoài Development nếu có bất kỳ cấu hình ghi đè `Identity:GitHub:{AuthorizationEndpoint,TokenEndpoint,UserInformationEndpoint}` nào) và đăng nhập một thành viên phát triển cố định mà không cần GitHub OAuth App. Xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET` (hoặc `Parameters__web_client_secret`) trong shell tương tác và truyền `-- --github-stand-in` sẽ khởi chạy AppHost mà không hiện hộp thoại nhập tham số trên dashboard và không ghi khóa `Parameters:web-client-secret` dưới `~/.aspire/secrets/`:
 
 ```bash
@@ -179,6 +216,13 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
 ```
 
+- **Lịch sử repository cho môi trường phát triển (`--seed-repositories`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`, và chỉ được biên dịch vào bản build Debug), theo dõi các repository của máy chủ giả lập và ghi 40 ngày số sao giả lập cho chúng, rồi lượt quét hôm nay nối tiếp. Sau đó các dòng job trong `repositories.job_runs` kết thúc với `succeeded`. Khi tùy chọn này đang bật, `POST /development/repositories/next-day` trên listener health của Ingestion (cổng 18082) thêm một ngày số sao nữa và công bố bảng xếp hạng của ngày đó.
+
+```bash
+IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
+aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-repositories
+```
+
 - **Đăng nhập quản trị cho môi trường phát triển (`--dev-admin`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`) để thử và kiểm tra các màn hình quản trị ở máy local. Khi đó trang authorize của máy chủ giả lập hỏi tài khoản nào đăng nhập, `Development member` (GitHub id 900001, login `ariadnev-dev`) hay `Development admin` (900002, `ariadnev-dev-admin`), và API gán vai trò `admin` cho tài khoản quản trị lúc đăng nhập, nên `GET /v1/me` trả `"roles": ["admin"]` cho tài khoản đó. AppHost truyền `Identity__DevelopmentAdminGitHubIds__0` cho API. Mã gán vai trò chỉ được biên dịch vào bản build Debug (image container là bản build Release), chỉ chạy trong `Development`, và chỉ khi endpoint người dùng của máy chủ giả lập được cấu hình; API từ chối khởi động khi `Identity:DevelopmentAdminGitHubIds` được đặt trong bản build Release, ngoài `Development`, hoặc khi không có máy chủ giả lập, và ghi một cảnh báo cho mỗi lần gán vai trò. Vai trò còn lại trong cơ sở dữ liệu local cho tới khi cơ sở dữ liệu được đặt lại.
 
 ```bash
@@ -186,12 +230,13 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed --dev-admin
 ```
 
-- **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, và `GITHUB_OAUTH_CLIENT_SECRET` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:
+- **Đăng nhập GitHub thật (GitHub OAuth App phát triển cục bộ)**: xuất âm thầm `ARIADNEV_WEB_CLIENT_SECRET`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, và `GITHUB_API_TOKEN` (hoặc các bí danh POSIX `Parameters__*` do `SecretParameterAliases` ánh xạ) trong shell tương tác, sau đó khởi chạy AppHost:
 
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 IFS= read -r -s GITHUB_OAUTH_CLIENT_ID && export GITHUB_OAUTH_CLIENT_ID
 IFS= read -r -s GITHUB_OAUTH_CLIENT_SECRET && export GITHUB_OAUTH_CLIENT_SECRET
+IFS= read -r -s GITHUB_API_TOKEN && export GITHUB_API_TOKEN
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj
 ```
 
@@ -207,7 +252,7 @@ import json, pathlib, shutil
 home = pathlib.Path.home()
 for marker in (home / ".aspire/dashboard/runs").glob("*/AriadnevFeed-*"):
     shutil.rmtree(marker.parent, ignore_errors=True)
-keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret"}
+keys = {"Parameters:web-client-secret", "Parameters:github-client-id", "Parameters:github-client-secret", "Parameters:github-api-token"}
 for folder in (home / ".aspire/secrets").glob("apphost-*"):
     for f in folder.glob("*.json"):
         try:
