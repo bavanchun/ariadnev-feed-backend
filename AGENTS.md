@@ -18,6 +18,7 @@ All modules share one PostgreSQL database. Each module owns one schema, stores i
 | `Ingestion` | `ingestion` | `IngestionDbContext` | Approved RSS/Atom feed sources (`sources`), seen entry hashes (`seen_entries`), SSRF-guarded HTTP fetcher (`AddressGuard`, `HttpFeedFetcher`), syndication parser, `SourcePollingService` | `Ingestion` |
 | `Feed` | `feed` | `FeedDbContext` | Event-driven read model (`sources`, `items`), `FeedEntryDiscoveredProcessor` inbox handler, keyset-paginated read queries (`ListFeedItems`, `GetFeedItem`) | `Api` (`AddFeedModule`), `Ingestion` (`AddFeedModule` + `AddFeedConsumer`) |
 | `Identity` | `identity` | `IdentityDbContext` | ASP.NET Core Identity tables, OpenIddict tables, Data Protection keys (`data_protection_keys`), GitHub sign-in via OpenIddict client, OIDC server, current-user queries | `Api` (`AddApiIdentity` -> `AddIdentityModule`) |
+| `Repositories` | `repositories` | `RepositoriesDbContext` | Storage for repository growth rankings: tracked repositories, name aliases, `star_snapshots` partitioned by month (no default partition), job runs, ranking runs, entries and publications | `Api`, `Ingestion` (`AddRepositoriesModule`) |
 
 Keep these boundaries intact:
 - Write module state changes and outbox events in the same transaction (`UnitOfWork`). Consumers record the delivery ID in `platform.inbox_messages` and apply database changes in the same transaction.
@@ -31,10 +32,11 @@ Keep these boundaries intact:
   - `src/AriadnevFeed.Infrastructure/Ingestion/IngestionServices.cs` (`AddIngestionModule`)
   - `src/AriadnevFeed.Infrastructure/Feed/FeedServices.cs` (`AddFeedModule`, `AddFeedConsumer`)
   - `src/AriadnevFeed.Infrastructure/Identity/IdentityServices.cs` (`AddIdentityModule`)
+  - `src/AriadnevFeed.Infrastructure/Repositories/RepositoriesServices.cs` (`AddRepositoriesModule`)
   - `src/AriadnevFeed.Api/Identity/IdentityServiceExtensions.cs` (`AddApiIdentity`, OpenIddict server/client, cookie and bearer auth, startup guard)
 - **Host composition and endpoints**:
-  - `src/AriadnevFeed.Api/Program.cs` wires `AddPlatform`, `AddFeedModule`, `AddApiIdentity`, `MapHealthEndpoints`, `MapReadinessEndpoint`, `MapIdentityEndpoints`, `MapFeedEndpoints`, and `MapCurrentUserEndpoint`.
-  - `src/AriadnevFeed.Ingestion/IngestionHost.cs` wires `AddPlatform`, `AddPlatformMessaging`, `AddIngestionModule`, `AddFeedModule`, `AddFeedConsumer`, `SourcePollingService`, `MapHealthEndpoints`, `MapReadinessEndpoint`, and gRPC `StatusService`.
+  - `src/AriadnevFeed.Api/Program.cs` wires `AddPlatform`, `AddFeedModule`, `AddRepositoriesModule`, `AddApiIdentity`, `MapHealthEndpoints`, `MapReadinessEndpoint`, `MapIdentityEndpoints`, `MapFeedEndpoints`, and `MapCurrentUserEndpoint`.
+  - `src/AriadnevFeed.Ingestion/IngestionHost.cs` wires `AddPlatform`, `AddPlatformMessaging`, `AddIngestionModule`, `AddFeedModule`, `AddRepositoriesModule`, `AddFeedConsumer`, `SourcePollingService`, `MapHealthEndpoints`, `MapReadinessEndpoint`, and gRPC `StatusService`.
 - **Migrations**: each module keeps migrations under `src/AriadnevFeed.Infrastructure/<Module>/Migrations/`. `DatabaseMigrator` discovers every `IModuleDbContext` in `AriadnevFeed.Infrastructure` by reflection, migrating `platform` first and remaining schemas alphabetically. `tools/check-migrations.sh` checks every discovered context for pending model changes.
 
 ## Add a module context
