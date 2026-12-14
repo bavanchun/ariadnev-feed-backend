@@ -588,6 +588,106 @@ SH
   pass "backup.sh --dry-run retention selection matches expected keep/delete set"
 }
 
+run_static_verify_restore_checks() {
+  local root="${STATIC_TMP}/verify-restore"
+  local stub_bin="${root}/bin"
+  mkdir -p "$stub_bin"
+  cat > "${stub_bin}/docker" <<'SH'
+#!/usr/bin/env bash
+# Each database is a directory: <schema>/history lists that schema's applied migrations.
+set -euo pipefail
+case "${1:-}" in
+  run) printf 'stub-throwaway-cid\n' ;;
+  compose) if [[ -d "${STUB_DB_ROOT:?}/live" ]]; then printf 'stub-live-cid\n'; fi ;;
+  inspect) printf 'running\n' ;;
+  exec)
+    shift
+    [[ "$1" != -i ]] || shift
+    db="${STUB_DB_ROOT:?}/dump"
+    [[ "$1" != stub-live-cid ]] || db="${STUB_DB_ROOT}/live"
+    if [[ "$2" == pg_restore ]]; then cat >/dev/null; exit 0; fi
+    [[ "$2" == psql ]] || exit 0
+    sql="${*: -1}"
+    if [[ "$sql" =~ nspname\ =\ \'([a-z_]+)\' ]]; then
+      schema="${BASH_REMATCH[1]}"
+      if [[ "$sql" == *pg_attribute* ]]; then
+        if [[ -s "${db}/${schema}/history" ]]; then printf 'MigrationId\n'; fi
+      elif [[ -d "${db}/${schema}" ]]; then
+        printf '1\n'
+      fi
+    elif [[ "$sql" =~ FROM\ \"([a-z_]+)\"\.__ef_migrations ]]; then
+      history="${db}/${BASH_REMATCH[1]}/history"
+      if [[ "$sql" == *"SELECT count(*)"* ]]; then
+        printf '%s|%s\n' "$(wc -l < "$history")" "$(tail -n1 "$history")"
+      else
+        tail -n1 "$history"
+      fi
+    elif [[ "$sql" == *"SELECT count(*) FROM"* ]]; then
+      printf '0\n'
+    fi
+    ;;
+esac
+SH
+  chmod 0755 "${stub_bin}/docker"
+
+  local dump="${root}/platform-20261124T000000Z-pre-deploy.dump"
+  printf 'PGDMP-STUB\n' > "$dump"
+  (cd "$root" && sha256sum "$(basename "$dump")" > "$(basename "$dump").sha256")
+
+  add_history() {
+    mkdir -p "${root}/$1/$2"
+    printf '%s\n' "$3" > "${root}/$1/$2/history"
+  }
+  run_verify() {
+    env "PATH=${stub_bin}:${PATH}" "STUB_DB_ROOT=${root}" \
+      bash "${HOST_DIR}/verify-restore.sh" --dump "$dump" "$@" 2>&1
+  }
+
+  local schema out
+  for schema in platform feed identity ingestion; do
+    add_history dump "$schema" "1_${schema}"
+  done
+
+  out="$(run_verify)" || fail "verify-restore.sh rejected a dump taken before the repositories migration: ${out}"
+  grep -Fqx 'repositories: not in this dump, not checked' <<< "$out" \
+    || fail "verify-restore.sh did not report that the dump has no repositories schema"
+  for schema in platform feed identity ingestion repositories; do
+    add_history live "$schema" "1_${schema}"
+  done
+  out="$(run_verify)" || fail "verify-restore.sh rejected an older dump once the live database had repositories: ${out}"
+  pass "verify-restore.sh accepts a dump taken before the repositories migration"
+
+  add_history dump repositories 1_repositories
+  out="$(run_verify)" || fail "verify-restore.sh rejected a dump with the repositories schema: ${out}"
+  grep -Fqx 'repositories: 1_repositories (matches live)' <<< "$out" \
+    || fail "verify-restore.sh did not check the repositories migration history"
+
+  add_history live repositories 2_repositories
+  if out="$(run_verify)"; then
+    fail "verify-restore.sh accepted a repositories history behind the live database"
+  fi
+  [[ "$out" == *'Migration mismatch in schema "repositories"'* ]] \
+    || fail "verify-restore.sh rejected the stale repositories history for the wrong reason: ${out}"
+
+  rm "${root}/dump/repositories/history"
+  if out="$(run_verify)"; then
+    fail "verify-restore.sh accepted a repositories schema without migration history"
+  fi
+  [[ "$out" == *'migration column in schema "repositories"'* ]] \
+    || fail "verify-restore.sh rejected the missing repositories history for the wrong reason: ${out}"
+
+  rm -r "${root}/dump/repositories"
+  if out="$(run_verify --schemas platform,repositories)"; then
+    fail "verify-restore.sh skipped a schema that --schemas asked for"
+  fi
+  rm -r "${root}/dump/ingestion"
+  if out="$(run_verify)"; then
+    fail "verify-restore.sh accepted a dump without the ingestion schema"
+  fi
+  unset -f add_history run_verify
+  pass "verify-restore.sh checks repositories when the dump has it and keeps other schemas required"
+}
+
 run_static_release_checks() {
   local script_name
   for script_name in \
@@ -804,6 +904,10 @@ case "${1:-}" in
     if [[ "$*" == *"psql"* ]]; then
       if [[ "$*" == *"pg_class"* ]]; then
         if [[ -f "${state_dir}/migrations-ran" ]]; then printf 'feed\n'; fi
+        # Like PostgreSQL, list only the schemas the query asks for.
+        if [[ -f "${state_dir}/repositories-migrated" && "$*" == *"'repositories'"* ]]; then
+          printf 'repositories\n'
+        fi
       elif [[ "$*" == *"SELECT count"* ]]; then
         printf '1\n'
       fi
@@ -847,6 +951,9 @@ case "${1:-}" in
     if [[ "$has_migrate" == "true" ]]; then
       printf 'migrate\n' >> "${state_dir}/deployment-order"
       : > "${state_dir}/migrations-ran"
+      if [[ "${STUB_REPOSITORIES_MIGRATION:-0}" == 1 ]]; then
+        : > "${state_dir}/repositories-migrated"
+      fi
     fi
     if [[ "$has_up" == "true" ]]; then
       if [[ "$has_postgres" == "true" ]]; then
@@ -1168,6 +1275,11 @@ SH
     fail "state/deploy.log leaked secret placeholder"
   fi
   pass "initial deploy-release.sh v0.3.0 succeeded and recorded clean state"
+
+  env "${rel_env[@]}" STUB_REPOSITORIES_MIGRATION=1 bash "${HOST_DIR}/deploy-release.sh" v0.3.0 >/dev/null
+  [[ "$(<"${srv_root}/state/migration-applied")" == yes* ]] \
+    || fail "A release whose only new migration is in repositories was recorded as applying none"
+  pass "deploy-release.sh counts a migration applied only in the repositories schema"
 
   git -C "$work_seed" tag -d v0.3.1 >/dev/null
   git -C "$work_seed" push origin :refs/tags/v0.3.1 >/dev/null 2>&1
@@ -1746,6 +1858,7 @@ SH
   run_static_compose_checks
   run_static_firewall_checks
   run_static_backup_checks
+  run_static_verify_restore_checks
   run_static_release_checks
   run_static_audit_and_signin_checks
 }

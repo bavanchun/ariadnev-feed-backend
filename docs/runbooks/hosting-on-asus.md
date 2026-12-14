@@ -210,7 +210,7 @@ bash deploy/host/restore.sh <dump-file> --confirm-production-restore --project a
 ### Weekly restore check and monitoring
 
 - **Weekly schedule**: `ariadnev-feed-restore-check.timer` runs every Sunday at `04:30 Asia/Saigon` (`ariadnev-feed-restore-check.service` executes `deploy/host/verify-restore.sh --project ariadnev-feed`).
-- **Verification scope**: `verify-restore.sh` validates the newest dump's `.dump.sha256` checksum, restores it into an offline (`--network none`), memory-limited throwaway `pgvector` container with no volume, confirms `__ef_migrations` rows exist in `platform`, `feed`, `identity`, and `ingestion` (matching the live database when running), and prints only aggregate row counts (`feed.items`, `feed.sources`, and `identity` users).
+- **Verification scope**: `verify-restore.sh` validates the newest dump's `.dump.sha256` checksum, restores it into an offline (`--network none`), memory-limited throwaway `pgvector` container with no volume, confirms `__ef_migrations` rows exist in `platform`, `feed`, `identity`, and `ingestion`, and in `repositories` when the dump has that schema (matching the live database when running), and prints only aggregate row counts (`feed.items`, `feed.sources`, and `identity` users). A dump taken before the first `repositories` migration has no such schema; the script reports it as not checked instead of failing.
 - **Inspect results and failures**:
   ```bash
   systemctl --user --failed

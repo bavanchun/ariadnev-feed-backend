@@ -1,6 +1,6 @@
 ---
 source: docs/runbooks/hosting-on-asus.md
-source_sha256: b4e372d8fabf41d4cea1c34cfcd36d0e0be492791e28445c5db0b274b6cca6c2
+source_sha256: fdcd3d8358520f62e4c8be244b9ec8aebe10ecf4b394d41c791cb15d566708e0
 ---
 
 # Vận hành backend trên máy ASUS
@@ -215,7 +215,7 @@ bash deploy/host/restore.sh <dump-file> --confirm-production-restore --project a
 ### Kiểm tra khôi phục hằng tuần và theo dõi
 
 - **Lịch kiểm tra hằng tuần**: `ariadnev-feed-restore-check.timer` chạy vào Chủ nhật hằng tuần lúc `04:30 Asia/Saigon` (`ariadnev-feed-restore-check.service` thực thi `deploy/host/verify-restore.sh --project ariadnev-feed`).
-- **Phạm vi kiểm tra**: `verify-restore.sh` xác thực mã kiểm tra `.dump.sha256` của bản sao lưu mới nhất, khôi phục vào một container `pgvector` tạm thời chạy ngoại tuyến (`--network none`), giới hạn bộ nhớ và không gắn volume, kiểm tra bảng `__ef_migrations` trong `platform`, `feed`, `identity` và `ingestion` đều có ít nhất một dòng (khớp với cơ sở dữ liệu đang chạy nếu stack đang hoạt động), đồng thời chỉ in số lượng bản ghi tổng hợp (`feed.items`, `feed.sources` và người dùng `identity`).
+- **Phạm vi kiểm tra**: `verify-restore.sh` xác thực mã kiểm tra `.dump.sha256` của bản sao lưu mới nhất, khôi phục vào một container `pgvector` tạm thời chạy ngoại tuyến (`--network none`), giới hạn bộ nhớ và không gắn volume, kiểm tra bảng `__ef_migrations` trong `platform`, `feed`, `identity` và `ingestion` đều có ít nhất một dòng, và cả trong `repositories` khi bản sao lưu có schema đó (khớp với cơ sở dữ liệu đang chạy nếu stack đang hoạt động), đồng thời chỉ in số lượng bản ghi tổng hợp (`feed.items`, `feed.sources` và người dùng `identity`). Bản sao lưu được tạo trước migration đầu tiên của `repositories` không có schema này; script báo là không kiểm tra schema đó thay vì báo lỗi.
 - **Kiểm tra kết quả và lỗi**:
   ```bash
   systemctl --user --failed

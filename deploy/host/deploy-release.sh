@@ -77,7 +77,7 @@ query_ef_migrations_total() {
     SELECT n.nspname
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname IN ('platform', 'feed', 'identity', 'ingestion')
+    WHERE n.nspname IN ('platform', 'feed', 'identity', 'ingestion', 'repositories')
       AND c.relname = '__ef_migrations'
       AND c.relkind IN ('r', 'p')
     ORDER BY n.nspname;
