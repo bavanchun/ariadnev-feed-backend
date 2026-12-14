@@ -21,6 +21,14 @@ internal sealed class RepositoryStore(RepositoriesDbContext database) : IReposit
     public Task<int> CountActiveAsync(CancellationToken cancellationToken) =>
         database.Repositories.CountAsync(row => row.State == Active, cancellationToken);
 
+    public Task<int> CountPlacesTakenAsync(DateTimeOffset goneSince, CancellationToken cancellationToken)
+    {
+        var since = goneSince.ToUniversalTime();
+        return database.Repositories.CountAsync(
+            row => row.State == Active || (row.State == Gone && row.StateChangedAt >= since),
+            cancellationToken);
+    }
+
     public async Task<IReadOnlyDictionary<string, int>> CountByStateAsync(CancellationToken cancellationToken) =>
         await database.Repositories
             .GroupBy(row => row.State)
@@ -185,7 +193,8 @@ internal sealed class RepositoryStore(RepositoriesDbContext database) : IReposit
                     .SetProperty(r => r.IsArchived, metadata.IsArchived)
                     .SetProperty(r => r.Stars, metadata.Stars)
                     .SetProperty(r => r.Forks, metadata.Forks)
-                    .SetProperty(r => r.LastSnapshotOn, day)
+                    // A late run for an earlier day must not move this back.
+                    .SetProperty(r => r.LastSnapshotOn, r => r.LastSnapshotOn > day ? r.LastSnapshotOn : day)
                     .SetProperty(r => r.StateChangedAt, r => r.State == Gone ? readAt : r.StateChangedAt)
                     .SetProperty(r => r.State, r => r.State == Gone ? Active : r.State),
                 cancellationToken)

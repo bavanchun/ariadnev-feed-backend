@@ -47,8 +47,10 @@ public sealed class CandidateAdmission(IRepositoryStore store, IAfterCommit afte
             return;
         }
 
-        var active = await store.CountActiveAsync(cancellationToken).ConfigureAwait(false);
-        var places = Math.Max(context.Criteria.Cap - active, 0);
+        var taken = await store
+            .CountPlacesTakenAsync(context.Now.AddDays(-SnapshotRetention.GoneDays), cancellationToken)
+            .ConfigureAwait(false);
+        var places = Math.Max(context.Criteria.Cap - taken, 0);
         if (fresh.Count > places)
         {
             places += await DisplaceAsync(fresh.Count - places, source, context, today, cancellationToken)

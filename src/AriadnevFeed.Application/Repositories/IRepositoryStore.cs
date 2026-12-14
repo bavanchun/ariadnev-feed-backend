@@ -9,6 +9,12 @@ public interface IRepositoryStore
 
     Task<int> CountActiveAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The places under the cap that are spoken for: the active repositories, and those reported gone since
+    /// <paramref name="goneSince"/>, which are still read and become active again if GitHub answers for them.
+    /// </summary>
+    Task<int> CountPlacesTakenAsync(DateTimeOffset goneSince, CancellationToken cancellationToken);
+
     Task<IReadOnlyDictionary<string, int>> CountByStateAsync(CancellationToken cancellationToken);
 
     Task<IReadOnlySet<string>> FindTrackedNodeIdsAsync(IReadOnlyList<string> nodeIds, CancellationToken cancellationToken);

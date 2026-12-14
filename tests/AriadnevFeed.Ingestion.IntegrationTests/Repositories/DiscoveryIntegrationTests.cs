@@ -45,6 +45,33 @@ public sealed class DiscoveryIntegrationTests(PlatformContainers platform) : ICl
     }
 
     [Fact]
+    public async Task ARepositoryReportedGoneKeepsItsPlaceUnderTheCapUntilItCanNoLongerReturn()
+    {
+        var first = CollectionHarness.Repository(1);
+        var second = CollectionHarness.Repository(2);
+        await using var harness = await CollectionHarness.CreateAsync(
+            platform,
+            new Dictionary<string, string?>(StringComparer.Ordinal) { ["Repositories:Discovery:Cap"] = "1" },
+            [first]);
+        await harness.RunAsync();
+
+        // The first disappears; the sweep marks it gone, and the next day another candidate shows up.
+        harness.StandIn.State.Repositories = [];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+        harness.StandIn.State.Repositories = [second];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+        harness.StandIn.State.Repositories = [first, second];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal(
+            ["project-1 active"],
+            await harness.ReadAsync("SELECT name || ' ' || state FROM repositories.repositories"));
+    }
+
+    [Fact]
     public async Task AtTheCapANewCandidateTakesThePlaceOfTheSlowestGrowingUnrankedRepository()
     {
         var existing = Enumerable.Range(1, 3).Select(number => CollectionHarness.Repository(number, stars: 1000)).ToArray();
