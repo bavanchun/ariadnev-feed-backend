@@ -1,5 +1,59 @@
 # Changelog
 
+## v0.4.0
+
+
+### Documentation
+
+- Record the production tunnel and sign-in setup (#54)
+
+- Run the preflight before the rehearsal (#75)
+
+
+### Features
+
+- Add development feed seed option to the stand-in (#56)
+
+- List the account's roles in the current user response (#68)
+
+- Offer a development admin account in the GitHub stand-in (#71)
+
+
+### Fixes
+
+- Honour launch profile environment for stand-in guard (#57)
+
+- Confine host secret files to tmpfs (#63)
+
+- Move ASP.NET Core and EF Core packages to 10.0.16 for security advisories (#66)
+
+- Count read-model items only after the inbox transaction commits (#70)
+
+- Move the .NET runtime image and SDK pin to 10.0.16 (#72)
+
+- Pin the host scripts to the native Docker engine (#73)
+
+- Move the feed subnets out of the Docker address pool (#74)
+
+
+### Maintenance
+
+- Split runner labels into light and heavy (#55)
+
+- Prepare the backend host bundle for ASUS (#58)
+
+- Add feed-scoped ASUS firewall (#62)
+
+- Update dependency rabbitmq.client to 7.3.0 (#60)
+
+- Update dependency scalar.aspnetcore to 3.5.0 (#61)
+
+- Update dependency meziantou.analyzer to 3.0.353 (#64)
+
+- Update dependency anglesharp to 1.11.1 (#59)
+
+- Update dependency grpc.tools to 2.86.0 (#65)
+
 ## v0.3.3
 
 
