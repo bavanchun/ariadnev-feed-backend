@@ -1,6 +1,9 @@
 namespace AriadnevFeed.Application.Repositories;
 
-/// <summary>Which repositories stop being collected for lack of growth. A repository that was ever ranked stays.</summary>
+/// <summary>
+/// Which repositories stop being collected for lack of growth, and when one of them is collected again. A
+/// repository that was ever ranked stays.
+/// </summary>
 public sealed class EvictionRule
 {
     public int GainWindowDays { get; set; } = 30;
@@ -18,6 +21,9 @@ public sealed class EvictionRule
                standing.FirstTrackedOn <= today.AddDays(-PauseAfterDays) &&
                standing.Gain < PauseBelowGain;
     }
+
+    /// <summary>Whether a paused repository has grown enough since it was last read to be collected again.</summary>
+    public bool ShouldResume(int starsWhenLastRead, int starsNow) => starsNow - starsWhenLastRead >= PauseBelowGain;
 
     /// <summary>The repositories that give up their place at the cap, the slowest growing first.</summary>
     public IReadOnlyList<Guid> SelectToDisplace(IEnumerable<RepositoryStanding> standings, int count, DateOnly today)

@@ -157,12 +157,12 @@ Attribution is provided by the source name and the link to the original article 
   - `ariadnevfeed.repositories.github.points_remaining` (gauge): GraphQL points left in the hourly window.
   - `ariadnevfeed.repositories.github.token_expires_in_days` (gauge): reported only when GitHub sends the token expiry header.
 - **Collection metrics** (same meter):
-  - `ariadnevfeed.repositories.candidates` (counter, tags `source` = `search`/`archive`, `outcome` = `admitted`/`displaced`/`skipped`, and `reason` when skipped).
+  - `ariadnevfeed.repositories.candidates` (counter, tags `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, and `reason` when skipped).
   - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, 0 to 1), `ariadnevfeed.repositories.sweep_duration` (histogram, seconds) and `ariadnevfeed.repositories.partition_failures` (counter).
 
 ## GitHub API access
 
-The Ingestion host reads public repositories from GitHub's GraphQL and Search APIs. It sends one request at a time, stops while fewer than `Repositories:GitHub:PointReserve` (default 500) GraphQL points would be left, waits out secondary limits, connects through `AddressGuard`, follows no redirect and reads at most 5 MiB of an answer. `Repositories:Collection:Enabled` is off by default; Compose and the AppHost turn it on, and the host then refuses to start without a token. Outside `Development` the API address can only be `https://api.github.com/`. `Repositories:ExcludedRepositories` lists `owner/name` entries that must never be tracked.
+The Ingestion host reads public repositories from GitHub's GraphQL and Search APIs. It sends one request at a time, stops while fewer than `Repositories:GitHub:PointReserve` (default 500) GraphQL points would be left, waits out secondary limits, connects through `AddressGuard`, follows no redirect and reads at most 5 MiB of an answer. `Repositories:Collection:Enabled` is off by default; Compose and the AppHost turn it on, and the host then refuses to start without a token. Outside `Development` the API address can only be `https://api.github.com/`. `Repositories:ExcludedRepositories` lists `owner/name` entries that must never be tracked ([Repository collection](#repository-collection)).
 
 The token is a fine-grained personal access token with read-only access to public repositories and an expiry date, named `GITHUB_API_TOKEN`. Only the Ingestion host receives it. With `--github-stand-in` the AppHost makes up a development value and points Ingestion at the stand-in, so no real token is needed. Without the stand-in, export it silently before starting Aspire:
 
@@ -181,6 +181,10 @@ With `Repositories:Collection:Enabled`, the Ingestion host runs these jobs in or
 3. With `Repositories:Archive:Enabled`, from 01:00, count the previous day's watch events in [GH Archive](https://www.gharchive.org/) and admit repositories with at least 5 of them and 50 stars.
 4. Store one star and fork count for every active repository.
 5. Apply the exclusion list, pause repositories that gained fewer than 10 stars in 30 days after 60 days of tracking (`Repositories:Eviction`), delete the snapshots of repositories gone for 30 days, and keep only Mondays in months older than 13 months.
+
+A paused repository is collected again when a search or GH Archive finds it with at least `Repositories:Eviction:PauseBelowGain` (10) more stars than were last read before the pause. It takes a place under the cap like a new candidate and keeps its history.
+
+An entry in `Repositories:ExcludedRepositories` matches a repository's current name, and for a tracked repository also a former one. The first time a listed name is a candidate, the repository is stored as `excluded`, so the exclusion holds after a rename; it takes no place under the cap. Removing the entry does not lift the exclusion. To restore such a repository, take a database backup and then change its `state` in `repositories.repositories` by hand.
 
 Compose turns on both the collection and the archive; set `Repositories__Archive__Enabled=false` to stop reading GH Archive alone, or `Repositories__Collection__Enabled=false` to stop all five jobs.
 

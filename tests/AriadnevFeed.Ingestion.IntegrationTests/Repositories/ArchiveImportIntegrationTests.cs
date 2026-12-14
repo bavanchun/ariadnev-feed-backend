@@ -50,6 +50,25 @@ public sealed class ArchiveImportIntegrationTests(PlatformContainers platform) :
     }
 
     [Fact]
+    public async Task APausedRepositoryThatIsWatchedAndHasGrownIsCollectedAgain()
+    {
+        var repository = CollectionHarness.Repository(1);
+        await using var harness = await CollectionHarness.CreateAsync(platform, Enabled, [repository]);
+        await harness.RunAsync();
+        await harness.PauseAsync("project-1");
+
+        // No search finds it any more, so only the archive can bring it back.
+        harness.StandIn.State.SearchFindsNothing = true;
+        harness.StandIn.State.Repositories = [repository with { Stars = 1010 }];
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        Add(harness, harness.Today.AddDays(-1), 3, Watches("test-owner/project-1", 5));
+        await harness.RunAsync();
+
+        Assert.Equal("active", await harness.ScalarAsync("SELECT state FROM repositories.repositories"));
+        Assert.Equal("2", await harness.ScalarAsync("SELECT count(*) FROM repositories.star_snapshots"));
+    }
+
+    [Fact]
     public async Task WithTheArchiveSwitchedOffNothingIsReadFromItAndTheOtherJobsRun()
     {
         await using var harness = await CollectionHarness.CreateAsync(platform);

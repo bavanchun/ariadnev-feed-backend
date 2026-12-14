@@ -19,7 +19,15 @@ public interface IRepositoryStore
 
     Task<IReadOnlySet<string>> FindTrackedNodeIdsAsync(IReadOnlyList<string> nodeIds, CancellationToken cancellationToken);
 
-    /// <summary>Which of these <c>owner/name</c> keys are a tracked repository's current or former name.</summary>
+    /// <summary>The tracked repositories among these GitHub node identifiers, by node identifier.</summary>
+    Task<IReadOnlyDictionary<string, TrackedReference>> FindTrackedAsync(
+        IReadOnlyList<string> nodeIds,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Which of these <c>owner/name</c> keys are the current or former name of an active or gone repository. A
+    /// paused or excluded one is not known, so that its name is resolved again and reaches admission.
+    /// </summary>
     Task<IReadOnlySet<string>> FindKnownNamesAsync(IReadOnlyList<string> nameKeys, CancellationToken cancellationToken);
 
     Task AddAsync(TrackedRepository repository, CancellationToken cancellationToken);
@@ -35,6 +43,9 @@ public interface IRepositoryStore
         CancellationToken cancellationToken);
 
     Task PauseAsync(IReadOnlyList<Guid> repositoryIds, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Makes paused repositories active again. A repository in any other state is left alone.</summary>
+    Task ResumeAsync(IReadOnlyList<Guid> repositoryIds, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>
     /// The next repositories, by identifier, without a star count for <paramref name="day"/>: the active ones,
@@ -65,7 +76,10 @@ public interface IRepositoryStore
 
     Task<SweepCoverage> ReadCoverageAsync(DateOnly day, CancellationToken cancellationToken);
 
+    /// <summary>Excludes the repositories that carry, or once carried, one of these <c>owner/name</c> keys.</summary>
     Task ExcludeAsync(IReadOnlyCollection<string> nameKeys, DateTimeOffset now, CancellationToken cancellationToken);
+
+    Task ExcludeByIdAsync(IReadOnlyList<Guid> repositoryIds, DateTimeOffset now, CancellationToken cancellationToken);
 
     Task DeleteSnapshotsOfGoneAsync(DateTimeOffset goneBefore, CancellationToken cancellationToken);
 

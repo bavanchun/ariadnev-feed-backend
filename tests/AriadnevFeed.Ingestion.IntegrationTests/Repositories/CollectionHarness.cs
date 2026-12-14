@@ -118,6 +118,10 @@ internal sealed class CollectionHarness : IAsyncDisposable
 
     public Task ExecuteAsync(string sql) => ExecuteAsync(Database, sql);
 
+    /// <summary>Leaves a repository as upkeep would after it was tracked for 70 days without growing.</summary>
+    public Task PauseAsync(string name) => ExecuteAsync(
+        $"UPDATE repositories.repositories SET state = 'paused', first_tracked_on = current_date - 70 WHERE name = '{name}'");
+
     /// <summary>The first column of each row, as text.</summary>
     public async Task<string[]> ReadAsync(string sql)
     {

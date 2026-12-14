@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 158cdb924f4ce2eb8a249a701809fd8a79692f31451d3d393ea617f5379ab310
+source_sha256: 1e9c050e1ad8f7b18331d6096519fbc0f62979030ebbde9c421cb15efbc0cf99
 ---
 
 # Backend AriadnevFeed
@@ -162,12 +162,12 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
   - `ariadnevfeed.repositories.github.points_remaining` (gauge): số điểm GraphQL còn lại trong cửa sổ một giờ.
   - `ariadnevfeed.repositories.github.token_expires_in_days` (gauge): chỉ ghi nhận khi GitHub gửi header hạn của token.
 - **Metric thu thập repository** (cùng meter):
-  - `ariadnevfeed.repositories.candidates` (counter, tag `source` = `search`/`archive`, `outcome` = `admitted`/`displaced`/`skipped`, và `reason` khi bị bỏ qua).
+  - `ariadnevfeed.repositories.candidates` (counter, tag `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, và `reason` khi bị bỏ qua).
   - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, từ 0 đến 1), `ariadnevfeed.repositories.sweep_duration` (histogram, giây) và `ariadnevfeed.repositories.partition_failures` (counter).
 
 ## Truy cập GitHub API
 
-Host Ingestion đọc các repository công khai qua GraphQL API và Search API của GitHub. Host gửi mỗi lần một yêu cầu, tạm dừng khi số điểm GraphQL còn lại sẽ xuống dưới `Repositories:GitHub:PointReserve` (mặc định 500), chờ hết các giới hạn phụ, kết nối qua `AddressGuard`, không theo chuyển hướng và đọc tối đa 5 MiB mỗi phản hồi. `Repositories:Collection:Enabled` mặc định tắt; Compose và AppHost bật giá trị này, và khi đó host từ chối khởi động nếu thiếu token. Ngoài môi trường `Development`, địa chỉ API chỉ được là `https://api.github.com/`. `Repositories:ExcludedRepositories` liệt kê các mục `owner/name` không bao giờ được theo dõi.
+Host Ingestion đọc các repository công khai qua GraphQL API và Search API của GitHub. Host gửi mỗi lần một yêu cầu, tạm dừng khi số điểm GraphQL còn lại sẽ xuống dưới `Repositories:GitHub:PointReserve` (mặc định 500), chờ hết các giới hạn phụ, kết nối qua `AddressGuard`, không theo chuyển hướng và đọc tối đa 5 MiB mỗi phản hồi. `Repositories:Collection:Enabled` mặc định tắt; Compose và AppHost bật giá trị này, và khi đó host từ chối khởi động nếu thiếu token. Ngoài môi trường `Development`, địa chỉ API chỉ được là `https://api.github.com/`. `Repositories:ExcludedRepositories` liệt kê các mục `owner/name` không bao giờ được theo dõi ([Thu thập repository](#thu-thập-repository)).
 
 Token là fine-grained personal access token chỉ có quyền đọc repository công khai và có ngày hết hạn, mang tên `GITHUB_API_TOKEN`. Chỉ host Ingestion nhận token. Với `--github-stand-in`, AppHost tự tạo một giá trị phát triển và trỏ Ingestion vào stand-in nên không cần token thật. Khi không dùng stand-in, hãy export âm thầm trước khi khởi chạy Aspire:
 
@@ -186,6 +186,10 @@ Khi bật `Repositories:Collection:Enabled`, host Ingestion chạy lần lượt
 3. Khi bật `Repositories:Archive:Enabled`, từ 01:00, đếm sự kiện watch của ngày hôm trước trong [GH Archive](https://www.gharchive.org/) và nhận các repository có ít nhất 5 sự kiện và 50 sao.
 4. Lưu một số sao và số fork cho mỗi repository đang hoạt động.
 5. Áp dụng danh sách loại trừ, tạm dừng repository tăng chưa tới 10 sao trong 30 ngày sau 60 ngày theo dõi (`Repositories:Eviction`), xóa snapshot của repository đã biến mất 30 ngày, và chỉ giữ ngày thứ Hai trong các tháng cũ hơn 13 tháng.
+
+Một repository đang tạm dừng được thu thập trở lại khi tìm kiếm hoặc GH Archive thấy nó có nhiều hơn số sao đọc lần cuối trước khi tạm dừng ít nhất `Repositories:Eviction:PauseBelowGain` (10) sao. Nó chiếm một chỗ dưới giới hạn như một ứng viên mới và giữ nguyên lịch sử.
+
+Một mục trong `Repositories:ExcludedRepositories` khớp với tên hiện tại của repository, và với repository đã được theo dõi thì khớp cả tên cũ. Lần đầu một tên trong danh sách trở thành ứng viên, repository được lưu với trạng thái `excluded`, nên việc loại trừ vẫn giữ sau khi đổi tên; nó không chiếm chỗ dưới giới hạn. Xóa mục khỏi danh sách không gỡ trạng thái loại trừ. Muốn khôi phục repository đó, hãy sao lưu cơ sở dữ liệu rồi tự sửa `state` của nó trong `repositories.repositories`.
 
 Compose bật cả việc thu thập lẫn GH Archive; đặt `Repositories__Archive__Enabled=false` để chỉ ngừng đọc GH Archive, hoặc `Repositories__Collection__Enabled=false` để dừng cả năm job.
 
