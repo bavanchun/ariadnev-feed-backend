@@ -123,7 +123,7 @@ with open(refs_file, "r", encoding="utf-8") as fh:
         ref_vars.add(cvar)
         dummy_env[cvar] = "dummy-static-validation-value"
 
-allowed_subnet_pool = ipaddress.IPv4Network("172.30.224.0/19")
+allowed_subnet_pool = ipaddress.IPv4Network("10.130.224.0/19")
 digest_re = re.compile(r"@sha256:[0-9a-f]{64}$")
 
 expected_grafana_port = {
@@ -225,6 +225,10 @@ assert set(re.findall(r'"([^"]+)"', firewall_bridges)) == set(network_bindings)
 firewall_sources = re.search(r"set feed_sources \{(.*?)\n    \}", firewall, re.S)[1]
 assert dict(re.findall(r'"([^"]+)" \. ([\d.]+/24)', firewall_sources)) == network_bindings
 assert len(network_bindings) == len(set(network_bindings.values())) == 8
+preflight = open(os.path.join(hp_dir, "preflight.sh"), encoding="utf-8").read()
+assert f'reserved = ipaddress.IPv4Network("{allowed_subnet_pool}")' in preflight
+feed_bridge = re.compile(re.search(r'feed_bridge = re\.compile\(r"([^"]+)"\)', preflight)[1])
+assert all(feed_bridge.fullmatch(bridge) for bridge in network_bindings)
 for bridge, subnet in network_bindings.items():
     assert f'iifname "{bridge}" oifname "{bridge}" ip daddr {subnet} accept' in firewall
 
@@ -882,6 +886,17 @@ esac
 exit 0
 SH
 
+  cat > "${stub_bin}/ip" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "-4 -json route show table all" ]] || exit 99
+if [[ -n "${STUB_ROUTES:-}" ]]; then
+  printf '%s\n' "$STUB_ROUTES"
+else
+  printf '[{"dst":"default","dev":"wlp4s0"}]\n'
+fi
+SH
+
   cat > "${stub_bin}/systemd-analyze" <<'SH'
 #!/usr/bin/env bash
 if [[ "$*" == *"cat-config"* && "$*" == *"logind.conf"* ]]; then
@@ -999,6 +1014,7 @@ SH
 
   chmod 0755 \
     "${stub_bin}/docker" \
+    "${stub_bin}/ip" \
     "${stub_bin}/systemd-analyze" \
     "${stub_bin}/pgrep" \
     "${stub_bin}/iw" \
@@ -1099,6 +1115,24 @@ SH
   [[ "$wrong_engine" == *'expected "/var/lib/docker"'* ]] \
     || fail "preflight.sh rejected the foreign data root for the wrong reason"
   pass "preflight.sh refuses an engine other than the native one"
+
+  local route overlap_error
+  for route in \
+    '{"dst":"10.130.250.0/24","dev":"br-foreign"}' \
+    '{"dst":"10.130.0.0/16","dev":"tailscale0","table":"52"}' \
+    '{"dst":"10.130.230.7","dev":"wlp4s0"}' \
+    '{"dst":"10.130.240.0/24","type":"blackhole"}'; do
+    if overlap_error="$(env "${rel_env[@]}" STUB_ROUTES="[${route}]" bash "${HOST_DIR}/preflight.sh" 2>&1)"; then
+      fail "preflight.sh accepted an overlapping host route: ${route}"
+    fi
+    [[ "$overlap_error" == *"host routes overlap the feed range"* ]] \
+      || fail "preflight.sh rejected ${route} for the wrong reason: ${overlap_error}"
+  done
+  env "${rel_env[@]}" \
+    STUB_ROUTES='[{"dst":"default","dev":"wlp4s0"},{"dst":"10.89.0.0/24","dev":"kiri7"},{"dst":"10.130.250.0/24","dev":"af-prod-edge"},{"dst":"10.130.240.1","dev":"af-reh-edge","type":"local"}]' \
+    bash "${HOST_DIR}/preflight.sh" >/dev/null 2>&1 \
+    || fail "preflight.sh rejected the feed's own routes"
+  pass "preflight.sh refuses host routes that overlap the feed range"
 
   local failed_backup
   if failed_backup="$(env "${rel_env[@]}" STUB_FAIL_BACKUP=1 bash "${HOST_DIR}/deploy-release.sh" v0.3.0 2>&1)"; then
@@ -2092,7 +2126,7 @@ networks:
     enable_ipv6: false
     ipam:
       config:
-        - subnet: 172.30.230.0/24
+        - subnet: 10.130.230.0/24
 YAML
 
   local super_pw app_pw

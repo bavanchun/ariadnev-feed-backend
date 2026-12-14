@@ -156,7 +156,7 @@ public sealed class ProductionHostingTests(PlatformContainers platform) : IClass
 
     [Theory]
     [InlineData("Hosting:TrustedProxyNetworks:0", "not-a-cidr")]
-    [InlineData("Hosting:TrustedProxyNetworks", "172.30.250.10/32")]
+    [InlineData("Hosting:TrustedProxyNetworks", "10.130.250.10/32")]
     public async Task InvalidTrustedProxyNetworkFailsStartup(string configKey, string configValue)
     {
         using var certs = EphemeralProductionCertificates.Create();
