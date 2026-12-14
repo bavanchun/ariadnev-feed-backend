@@ -65,6 +65,9 @@ public static class IngestionHost
 
         app.MapGrpcHealthChecksService();
         app.MapGrpcService<StatusService>();
+#if DEBUG
+        DevelopmentRepositorySeeder.MapNextDay(app);
+#endif
         return app;
     }
 

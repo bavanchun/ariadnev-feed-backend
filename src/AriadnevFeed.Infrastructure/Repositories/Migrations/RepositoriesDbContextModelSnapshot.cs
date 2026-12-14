@@ -339,6 +339,10 @@ namespace AriadnevFeed.Infrastructure.Repositories.Migrations
                     b.HasIndex("RepositoryId", "SnapshotDate")
                         .IsUnique();
 
+                    b.HasIndex("SnapshotDate", "RepositoryId");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("SnapshotDate", "RepositoryId"), new[] { "Stars" });
+
                     b.ToTable("star_snapshots", "repositories");
                 });
 

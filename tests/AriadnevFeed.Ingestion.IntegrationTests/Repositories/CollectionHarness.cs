@@ -3,6 +3,7 @@ using AriadnevFeed.Ingestion.IntegrationTests.Feed;
 using AriadnevFeed.Tests.GitHubStandIn;
 using AriadnevFeed.Tests.Support;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -38,6 +39,9 @@ internal sealed class CollectionHarness : IAsyncDisposable
     public RepositoryCollectionService Service { get; }
 
     public IServiceProvider Services => _app.Services;
+
+    public IEnumerable<RouteEndpoint> Routes =>
+        ((IEndpointRouteBuilder)_app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>();
 
     public DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
 

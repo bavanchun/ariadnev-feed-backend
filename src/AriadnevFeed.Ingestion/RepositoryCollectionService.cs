@@ -9,9 +9,9 @@ using Microsoft.Extensions.Options;
 namespace AriadnevFeed.Ingestion;
 
 /// <summary>
-/// Discovers repositories and takes one star count of each a day. Every job claims its run before working, so
-/// a second instance does not repeat it, and resumes from what is already stored. GitHub and GH Archive are
-/// always read outside any transaction.
+/// Discovers repositories, takes one star count of each a day and ranks their growth. Every job claims its run
+/// before working, so a second instance does not repeat it, and resumes from what is already stored. GitHub and
+/// GH Archive are always read outside any transaction.
 /// </summary>
 public sealed partial class RepositoryCollectionService(
     IServiceScopeFactory scopeFactory,
@@ -27,6 +27,7 @@ public sealed partial class RepositoryCollectionService(
     private const string ArchiveJob = "discover-archive";
     private const string SweepJob = "snapshot-sweep";
     private const string HousekeepingJob = "housekeeping";
+    private const string RankingJob = "rank";
     private const int SweepBatchSize = 100;
     private const int AdmissionBatchSize = 100;
     private const int ArchiveStartsAtHour = 1;
@@ -82,6 +83,37 @@ public sealed partial class RepositoryCollectionService(
         {
             await RunJobAsync(HousekeepingJob, today, RepositoriesTelemetry.MaintainSpan, MaintainAsync, cancellationToken)
                 .ConfigureAwait(false);
+        }
+
+        // Past the hour, the day is ranked even if its sweep never ended.
+        if (RankingRules.IsOverdue(today, now) ||
+            await IsDoneAsync(SweepJob, today, cancellationToken).ConfigureAwait(false))
+        {
+            await RankAsync(today, cancellationToken).ConfigureAwait(false);
+        }
+
+        await RecordPublicationAgeAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Ranks the windows ending on <paramref name="day"/>, unless that is done or owned elsewhere.</summary>
+    internal Task RankAsync(DateOnly day, CancellationToken cancellationToken) =>
+        RunJobAsync(RankingJob, day, RepositoriesTelemetry.RankingSpan, ComputeRankingsAsync, cancellationToken);
+
+    private async Task RecordPublicationAgeAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var latest = await QueryRankingsAsync(store => store.FindLatestPublicationAsync(cancellationToken))
+                .ConfigureAwait(false);
+            if (latest is not null)
+            {
+                RepositoriesTelemetry.LastPublicationAge.Record((clock.GetUtcNow() - latest.PublishedAt).TotalSeconds);
+            }
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // A reading for a metric must not stop the jobs.
+            LogPublicationAgeFailed(logger, exception);
         }
     }
 
@@ -358,6 +390,53 @@ public sealed partial class RepositoryCollectionService(
         return JobResult.Succeeded;
     }
 
+    private async Task<JobResult> ComputeRankingsAsync(JobRun run, CancellationToken cancellationToken)
+    {
+        if (await FindPublishedPeriodsAsync(run.Day, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return JobResult.Succeeded;
+        }
+
+        var coverage = await QueryRankingsAsync(
+            store => store.ReadCoverageAsync(run.Day, SweepJob, RunKey(run.Day), cancellationToken))
+            .ConfigureAwait(false);
+        var covered = coverage.Ratio >= RankingRules.MinimumCoverage;
+        var now = clock.GetUtcNow();
+        var detail = string.Create(
+            CultureInfo.InvariantCulture,
+            $"coverage={coverage.Ratio:0.0000} active={coverage.Active} snapshotted={coverage.Snapshotted}");
+        if (!covered && !RankingRules.IsOverdue(run.Day, now))
+        {
+            return new JobResult(JobOutcomes.Incomplete, detail);
+        }
+
+        await SendAsync(new ComputeRankings(run.Day, now, Late: !covered, ExcludedKeys()), cancellationToken)
+            .ConfigureAwait(false);
+        if (await FindPublishedPeriodsAsync(run.Day, cancellationToken).ConfigureAwait(false) is { } periods)
+        {
+            return new JobResult(JobOutcomes.Succeeded, detail + " periods=" + string.Join(',', periods));
+        }
+
+        // With no count for the day there is nothing to rank yet; without a baseline there is nothing today.
+        var counted = await QueryRankingsAsync(store => store.HasSnapshotsAsync(run.Day, cancellationToken))
+            .ConfigureAwait(false);
+        return counted
+            ? new JobResult(JobOutcomes.Succeeded, detail + " no window has a baseline")
+            : new JobResult(JobOutcomes.Incomplete, detail + " no star counts");
+    }
+
+    private Task<IReadOnlyList<string>?> FindPublishedPeriodsAsync(DateOnly day, CancellationToken cancellationToken) =>
+        QueryRankingsAsync(store => store.FindPublishedPeriodsAsync(day, cancellationToken));
+
+    private async Task<T> QueryRankingsAsync<T>(Func<IRankingStore, Task<T>> query)
+    {
+        var scope = scopeFactory.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            return await query(scope.ServiceProvider.GetRequiredService<IRankingStore>()).ConfigureAwait(false);
+        }
+    }
+
     private async Task RecordTrackedAsync(CancellationToken cancellationToken)
     {
         var counts = await QueryStoreAsync(store => store.CountByStateAsync(cancellationToken)).ConfigureAwait(false);
@@ -437,4 +516,7 @@ public sealed partial class RepositoryCollectionService(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A sweep batch of {Count} repositories failed")]
     private static partial void LogSweepBatchFailed(ILogger logger, int count, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The age of the last ranking publication could not be read")]
+    private static partial void LogPublicationAgeFailed(ILogger logger, Exception exception);
 }

@@ -91,6 +91,9 @@ public sealed class RepositoriesDbContext(DbContextOptions<RepositoriesDbContext
             table.Property(row => row.Forks).HasColumnName("forks").IsRequired();
 
             table.HasIndex(row => new { row.RepositoryId, row.SnapshotDate }).IsUnique();
+
+            // The ranking reads every repository's count of one day: this answers it from the index alone.
+            table.HasIndex(row => new { row.SnapshotDate, row.RepositoryId }).IncludeProperties(row => row.Stars);
             table.HasOne<RepositoryRecord>().WithMany().HasForeignKey(row => row.RepositoryId).OnDelete(DeleteBehavior.Restrict);
         });
     }

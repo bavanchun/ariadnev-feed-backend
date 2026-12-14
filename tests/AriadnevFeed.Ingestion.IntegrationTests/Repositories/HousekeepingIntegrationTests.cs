@@ -16,7 +16,7 @@ public sealed class HousekeepingIntegrationTests(PlatformContainers platform) : 
         await AddSnapshotAsync(harness, "project-1", harness.Today.AddDays(-30), 995);
         await AddSnapshotAsync(harness, "project-2", harness.Today.AddDays(-30), 900);
         await AddSnapshotAsync(harness, "project-3", harness.Today.AddDays(-30), 995);
-        await RankAsync(harness, "project-3");
+        await RankAsync(harness, "project-3", harness.Today);
 
         harness.Clock.Advance(TimeSpan.FromDays(1));
         await harness.RunAsync();
@@ -28,6 +28,27 @@ public sealed class HousekeepingIntegrationTests(PlatformContainers platform) : 
             "3",
             await harness.ScalarAsync(
                 "SELECT count(*) FROM repositories.star_snapshots s JOIN repositories.repositories r ON r.id = s.repository_id WHERE r.name = 'project-1'"));
+    }
+
+    [Fact]
+    public async Task APlaceInARankingOlderThanTheGainWindowNoLongerKeepsARepositoryCollected()
+    {
+        var repositories = Enumerable.Range(1, 2).Select(number => CollectionHarness.Repository(number)).ToArray();
+        await using var harness = await CollectionHarness.CreateAsync(platform, repositories: repositories);
+        await harness.RunAsync();
+        await harness.ExecuteAsync("UPDATE repositories.repositories SET first_tracked_on = current_date - 70");
+        await AddSnapshotAsync(harness, "project-1", harness.Today.AddDays(-30), 995);
+        await AddSnapshotAsync(harness, "project-2", harness.Today.AddDays(-30), 995);
+        // Housekeeping runs the next day, whose gain window starts 29 days before today.
+        await RankAsync(harness, "project-1", harness.Today.AddDays(-30));
+        await RankAsync(harness, "project-2", harness.Today.AddDays(-29));
+
+        harness.Clock.Advance(TimeSpan.FromDays(1));
+        await harness.RunAsync();
+
+        Assert.Equal(
+            ["project-1 paused", "project-2 active"],
+            await harness.ReadAsync("SELECT name || ' ' || state FROM repositories.repositories ORDER BY name"));
     }
 
     [Fact]
@@ -162,12 +183,13 @@ public sealed class HousekeepingIntegrationTests(PlatformContainers platform) : 
              """));
     }
 
-    private static Task RankAsync(CollectionHarness harness, string name) => harness.ExecuteAsync(
+    private static Task RankAsync(CollectionHarness harness, string name, DateOnly asOf) => harness.ExecuteAsync(
+        FormattableString.Invariant(
         $"""
          WITH run AS (
              INSERT INTO repositories.ranking_runs (id, period, as_of, baseline_date, eligible_count, computed_at)
-             VALUES (uuidv7(), 'day', current_date, current_date - 1, 1, now()) RETURNING id)
+             VALUES (uuidv7(), 'week', '{asOf:yyyy-MM-dd}', '{asOf.AddDays(-7):yyyy-MM-dd}', 1, now()) RETURNING id)
          INSERT INTO repositories.ranking_entries (id, run_id, rank, repository_id, stars_start, stars_end, gain)
          SELECT uuidv7(), run.id, 1, r.id, 999, 1000, 1 FROM run, repositories.repositories r WHERE r.name = '{name}'
-         """);
+         """));
 }

@@ -159,6 +159,7 @@ Attribution is provided by the source name and the link to the original article 
 - **Collection metrics** (same meter):
   - `ariadnevfeed.repositories.candidates` (counter, tags `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, and `reason` when skipped).
   - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, 0 to 1), `ariadnevfeed.repositories.sweep_duration` (histogram, seconds) and `ariadnevfeed.repositories.partition_failures` (counter).
+  - `ariadnevfeed.repositories.rankings_published` and `ariadnevfeed.repositories.ranking_eligible` (counter and gauge, tag `period` = `day`/`week`/`month`), `ariadnevfeed.repositories.last_publication_age` (gauge, seconds since the latest ranking was published) and `ariadnevfeed.repositories.rankings_late` (counter).
 
 ## GitHub API access
 
@@ -180,13 +181,14 @@ With `Repositories:Collection:Enabled`, the Ingestion host runs these jobs in or
 2. Search GitHub for repositories created in the last 30 days with at least 50 stars, and pushed in the last 7 days with at least 500 (`Repositories:Discovery`). Forks, archived, disabled, mirrored and excluded repositories are never tracked, and at most `Repositories:Discovery:Cap` (50,000) are active.
 3. With `Repositories:Archive:Enabled`, from 01:00, count the previous day's watch events in [GH Archive](https://www.gharchive.org/) and admit repositories with at least 5 of them and 50 stars.
 4. Store one star and fork count for every active repository.
-5. Apply the exclusion list, pause repositories that gained fewer than 10 stars in 30 days after 60 days of tracking (`Repositories:Eviction`), delete the snapshots of repositories gone for 30 days, and keep only Mondays in months older than 13 months.
+5. Apply the exclusion list, pause repositories that gained fewer than 10 stars in 30 days after 60 days of tracking (`Repositories:Eviction`), delete the snapshots of repositories gone for 30 days, and keep only Mondays in months older than 13 months. A top-1,000 place keeps a repository from being paused or displaced only while it is within the last 30 days.
+6. Rank star growth over the last 1, 7 and 30 days, store the top 1,000 of each and record one publication for the day. A window is published only when the day it starts on has star counts, so the monthly ranking appears after 30 days. The job waits until 99% of active repositories have today's count, trying again every 15 minutes; from 06:00 it publishes what was collected and counts it as late.
 
 A paused repository is collected again when a search or GH Archive finds it with at least `Repositories:Eviction:PauseBelowGain` (10) more stars than were last read before the pause. It takes a place under the cap like a new candidate and keeps its history.
 
 An entry in `Repositories:ExcludedRepositories` matches a repository's current name, and for a tracked repository also a former one. The first time a listed name is a candidate, the repository is stored as `excluded`, so the exclusion holds after a rename; it takes no place under the cap. Removing the entry does not lift the exclusion. To restore such a repository, take a database backup and then change its `state` in `repositories.repositories` by hand.
 
-Compose turns on both the collection and the archive; set `Repositories__Archive__Enabled=false` to stop reading GH Archive alone, or `Repositories__Collection__Enabled=false` to stop all five jobs.
+Compose turns on both the collection and the archive; set `Repositories__Archive__Enabled=false` to stop reading GH Archive alone, or `Repositories__Collection__Enabled=false` to stop all six jobs.
 
 ## Sign-in
 
@@ -209,7 +211,7 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
 ```
 
-- **Development repository history (`--seed-repositories`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`, and compiled into Debug builds only) that tracks the stand-in's repositories and writes 40 days of made-up star counts for them, which today's sweep continues. The jobs' rows in `repositories.job_runs` then end as `succeeded`.
+- **Development repository history (`--seed-repositories`)**: Development-only option (requires `--github-stand-in`; refused outside `Development`, and compiled into Debug builds only) that tracks the stand-in's repositories and writes 40 days of made-up star counts for them, which today's sweep continues. The jobs' rows in `repositories.job_runs` then end as `succeeded`. While it is active, `POST /development/repositories/next-day` on the Ingestion health listener (port 18082) adds one more day of counts and publishes its rankings.
 
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET

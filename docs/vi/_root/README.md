@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 1e9c050e1ad8f7b18331d6096519fbc0f62979030ebbde9c421cb15efbc0cf99
+source_sha256: ab9cab6e79f46b579b36a94061bb94f9f5a84c60603fa228c77921ad6a50590f
 ---
 
 # Backend AriadnevFeed
@@ -164,6 +164,7 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
 - **Metric thu thập repository** (cùng meter):
   - `ariadnevfeed.repositories.candidates` (counter, tag `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, và `reason` khi bị bỏ qua).
   - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, từ 0 đến 1), `ariadnevfeed.repositories.sweep_duration` (histogram, giây) và `ariadnevfeed.repositories.partition_failures` (counter).
+  - `ariadnevfeed.repositories.rankings_published` và `ariadnevfeed.repositories.ranking_eligible` (counter và gauge, tag `period` = `day`/`week`/`month`), `ariadnevfeed.repositories.last_publication_age` (gauge, số giây từ lần công bố bảng xếp hạng gần nhất) và `ariadnevfeed.repositories.rankings_late` (counter).
 
 ## Truy cập GitHub API
 
@@ -185,13 +186,14 @@ Khi bật `Repositories:Collection:Enabled`, host Ingestion chạy lần lượt
 2. Tìm trên GitHub các repository tạo trong 30 ngày qua có ít nhất 50 sao, và có push trong 7 ngày qua với ít nhất 500 sao (`Repositories:Discovery`). Repository fork, đã lưu trữ, bị vô hiệu hóa, mirror hoặc nằm trong danh sách loại trừ không bao giờ được theo dõi, và nhiều nhất `Repositories:Discovery:Cap` (50.000) repository ở trạng thái hoạt động.
 3. Khi bật `Repositories:Archive:Enabled`, từ 01:00, đếm sự kiện watch của ngày hôm trước trong [GH Archive](https://www.gharchive.org/) và nhận các repository có ít nhất 5 sự kiện và 50 sao.
 4. Lưu một số sao và số fork cho mỗi repository đang hoạt động.
-5. Áp dụng danh sách loại trừ, tạm dừng repository tăng chưa tới 10 sao trong 30 ngày sau 60 ngày theo dõi (`Repositories:Eviction`), xóa snapshot của repository đã biến mất 30 ngày, và chỉ giữ ngày thứ Hai trong các tháng cũ hơn 13 tháng.
+5. Áp dụng danh sách loại trừ, tạm dừng repository tăng chưa tới 10 sao trong 30 ngày sau 60 ngày theo dõi (`Repositories:Eviction`), xóa snapshot của repository đã biến mất 30 ngày, và chỉ giữ ngày thứ Hai trong các tháng cũ hơn 13 tháng. Một vị trí trong top 1.000 chỉ giữ repository khỏi bị tạm dừng hoặc bị thay thế khi vị trí đó nằm trong 30 ngày gần nhất.
+6. Xếp hạng mức tăng sao trong 1, 7 và 30 ngày gần nhất, lưu 1.000 vị trí đầu của mỗi kỳ và ghi một lần công bố cho ngày đó. Một kỳ chỉ được công bố khi ngày bắt đầu của kỳ có số sao, nên bảng xếp hạng tháng xuất hiện sau 30 ngày. Job chờ đến khi 99% repository đang hoạt động có số sao của hôm nay, thử lại sau mỗi 15 phút; từ 06:00 job công bố phần đã thu thập được và đếm là công bố trễ.
 
 Một repository đang tạm dừng được thu thập trở lại khi tìm kiếm hoặc GH Archive thấy nó có nhiều hơn số sao đọc lần cuối trước khi tạm dừng ít nhất `Repositories:Eviction:PauseBelowGain` (10) sao. Nó chiếm một chỗ dưới giới hạn như một ứng viên mới và giữ nguyên lịch sử.
 
 Một mục trong `Repositories:ExcludedRepositories` khớp với tên hiện tại của repository, và với repository đã được theo dõi thì khớp cả tên cũ. Lần đầu một tên trong danh sách trở thành ứng viên, repository được lưu với trạng thái `excluded`, nên việc loại trừ vẫn giữ sau khi đổi tên; nó không chiếm chỗ dưới giới hạn. Xóa mục khỏi danh sách không gỡ trạng thái loại trừ. Muốn khôi phục repository đó, hãy sao lưu cơ sở dữ liệu rồi tự sửa `state` của nó trong `repositories.repositories`.
 
-Compose bật cả việc thu thập lẫn GH Archive; đặt `Repositories__Archive__Enabled=false` để chỉ ngừng đọc GH Archive, hoặc `Repositories__Collection__Enabled=false` để dừng cả năm job.
+Compose bật cả việc thu thập lẫn GH Archive; đặt `Repositories__Archive__Enabled=false` để chỉ ngừng đọc GH Archive, hoặc `Repositories__Collection__Enabled=false` để dừng cả sáu job.
 
 ## Đăng nhập
 
@@ -214,7 +216,7 @@ IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
 aspire run --apphost src/AriadnevFeed.AppHost/AriadnevFeed.AppHost.csproj -- --github-stand-in --seed-feed
 ```
 
-- **Lịch sử repository cho môi trường phát triển (`--seed-repositories`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`, và chỉ được biên dịch vào bản build Debug), theo dõi các repository của máy chủ giả lập và ghi 40 ngày số sao giả lập cho chúng, rồi lượt quét hôm nay nối tiếp. Sau đó các dòng job trong `repositories.job_runs` kết thúc với `succeeded`.
+- **Lịch sử repository cho môi trường phát triển (`--seed-repositories`)**: tùy chọn chỉ dùng trong môi trường Development (bắt buộc đi kèm `--github-stand-in`; bị từ chối ngoài `Development`, và chỉ được biên dịch vào bản build Debug), theo dõi các repository của máy chủ giả lập và ghi 40 ngày số sao giả lập cho chúng, rồi lượt quét hôm nay nối tiếp. Sau đó các dòng job trong `repositories.job_runs` kết thúc với `succeeded`. Khi tùy chọn này đang bật, `POST /development/repositories/next-day` trên listener health của Ingestion (cổng 18082) thêm một ngày số sao nữa và công bố bảng xếp hạng của ngày đó.
 
 ```bash
 IFS= read -r -s ARIADNEV_WEB_CLIENT_SECRET && export ARIADNEV_WEB_CLIENT_SECRET
