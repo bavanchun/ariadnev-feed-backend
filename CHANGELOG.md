@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.5.0
+
+
+### Features
+
+- Add the repositories module and snapshot storage (#78)
+
+- Add the GitHub client, token handling and development stand-in (#80)
+
+- Discover repositories and take daily star snapshots (#81)
+
+- Compute and publish daily star growth rankings (#83)
+
+
+### Fixes
+
+- Count and restore the repositories schema (#79)
+
+- Resume paused repositories that grow again and keep exclusions through renames (#82)
+
 ## v0.4.0
 
 
