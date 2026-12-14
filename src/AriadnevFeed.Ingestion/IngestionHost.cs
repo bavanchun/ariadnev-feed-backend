@@ -2,6 +2,7 @@ using System.Net;
 using AriadnevFeed.Infrastructure.Feed;
 using AriadnevFeed.Infrastructure.Ingestion;
 using AriadnevFeed.Infrastructure.Platform;
+using AriadnevFeed.Infrastructure.Repositories;
 using AriadnevFeed.ServiceDefaults;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 
@@ -21,6 +22,7 @@ public static class IngestionHost
         builder.Services.AddPlatformMessaging();
         builder.Services.AddIngestionModule(builder.Configuration);
         builder.Services.AddFeedModule();
+        builder.Services.AddRepositoriesModule();
         builder.Services.AddFeedConsumer();
         builder.Services.AddHostedService<SourcePollingService>();
         builder.Services.AddGrpc();

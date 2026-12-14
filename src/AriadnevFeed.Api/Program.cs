@@ -5,6 +5,7 @@ using AriadnevFeed.Api.Identity;
 using AriadnevFeed.Contracts.Ingestion.V1;
 using AriadnevFeed.Infrastructure.Feed;
 using AriadnevFeed.Infrastructure.Platform;
+using AriadnevFeed.Infrastructure.Repositories;
 using AriadnevFeed.ServiceDefaults;
 using Scalar.AspNetCore;
 
@@ -17,6 +18,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.Services.AddPlatform();
 builder.Services.AddFeedModule();
+builder.Services.AddRepositoriesModule();
 builder.Services.AddApiIdentity(builder.Configuration, builder.Environment);
 builder.Services.AddProblemDetails();
 builder.Services.AddApiRateLimiting(builder.Configuration);
