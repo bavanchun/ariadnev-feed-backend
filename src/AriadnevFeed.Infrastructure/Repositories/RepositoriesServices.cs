@@ -21,6 +21,22 @@ public static class RepositoriesServices
         services.AddQuery<GetRanking, RankingResult, GetRankingHandler>();
         services.AddQuery<GetRepository, RepositoryView?, GetRepositoryHandler>();
         services.AddQuery<GetStarHistory, StarHistoryResult, GetStarHistoryHandler>();
+        services.AddQuery<GetLatestPublications, IReadOnlyList<RankingPublicationRow>, GetLatestPublicationsHandler>();
+        return services;
+    }
+
+    /// <summary>The settings of the ranking event stream, for the API host.</summary>
+    public static IServiceCollection AddRepositoriesLiveOptions(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<RepositoryLiveOptions>()
+            .Bind(configuration.GetSection(RepositoryLiveOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<RepositoryLiveOptions>, RepositoryLiveOptionsValidator>();
         return services;
     }
 

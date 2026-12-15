@@ -132,8 +132,20 @@ internal sealed class RepositoryReader(ModuleConnection connection) : IRepositor
          LIMIT 1)
         """;
 
+    // The unique as_of index serves both the order and the limit.
+    private const string LatestPublicationsSql =
+        """
+        SELECT p.as_of, p.periods, p.published_at
+        FROM repositories.ranking_publications p
+        ORDER BY p.as_of DESC
+        LIMIT @take
+        """;
+
     private static readonly Dictionary<string, RepositoryState> States =
         Enum.GetValues<RepositoryState>().ToDictionary(state => state.ToKey(), StringComparer.Ordinal);
+
+    private static readonly Dictionary<string, RankingPeriod> Periods =
+        Enum.GetValues<RankingPeriod>().ToDictionary(period => period.ToKey(), StringComparer.Ordinal);
 
     private static readonly string[] Shown = [.. PublicRepositories.ShownStateKeys];
 
@@ -354,6 +366,26 @@ internal sealed class RepositoryReader(ModuleConnection connection) : IRepositor
         }
     }
 
+    public async Task<IReadOnlyList<RankingPublicationRow>> ListLatestPublicationsAsync(
+        int take,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        var command = await CreateAsync(LatestPublicationsSql, cancellationToken).ConfigureAwait(false);
+        await using (command.ConfigureAwait(false))
+        {
+            command.Parameters.Add(new NpgsqlParameter<int>("take", take));
+            return await ReadAllAsync(
+                    command,
+                    reader => new RankingPublicationRow(
+                        reader.GetFieldValue<DateOnly>(0),
+                        ParsePeriods(reader.GetFieldValue<string[]>(1)),
+                        reader.GetFieldValue<DateTimeOffset>(2)),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
     private static RepositorySummaryRow ReadSummary(DbDataReader reader, int first) =>
         new(
             reader.GetGuid(first),
@@ -370,6 +402,15 @@ internal sealed class RepositoryReader(ModuleConnection connection) : IRepositor
         States.TryGetValue(key, out var state)
             ? state
             : throw new InvalidOperationException($"Unknown repository state '{key}' in the repositories table.");
+
+    private static RankingPeriod[] ParsePeriods(string[] keys) =>
+    [
+        .. keys.Select(key => Periods.TryGetValue(key, out var period)
+                ? period
+                : throw new InvalidOperationException($"Unknown ranking period '{key}' in the ranking publications table."))
+            .Distinct()
+            .Order(),
+    ];
 
     private static async Task<IReadOnlyList<T>> ReadAllAsync<T>(
         NpgsqlCommand command,

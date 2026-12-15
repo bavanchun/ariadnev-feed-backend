@@ -58,7 +58,8 @@ public sealed class HalResultsTests
             Me: new Link("/v1/me"),
             OpenIdConfiguration: new Link("/v1/.well-known/openid-configuration", Type: "application/json"),
             Rankings: new Link("/v1/rankings/{period}{?cursor,limit}", Templated: true),
-            Repositories: new Link("/v1/repositories/{owner}/{name}", Templated: true)));
+            Repositories: new Link("/v1/repositories/{owner}/{name}", Templated: true),
+            LiveUpdates: new Link("/v1/rankings/events", Type: "text/event-stream")));
 
         var formsContext = CreateHttpContext(HalNegotiation.HalForms);
         await HalResults.Ok(formsContext, resource, CachePolicy.Public(TimeSpan.FromSeconds(60))).ExecuteAsync(formsContext);
@@ -295,7 +296,8 @@ public sealed class HalResultsTests
                 new Link("/v1/me"),
                 new Link("/v1/.well-known/openid-configuration", Type: "application/json"),
                 new Link("/v1/rankings/{period}{?cursor,limit}", Templated: true),
-                new Link("/v1/repositories/{owner}/{name}", Templated: true)),
+                new Link("/v1/repositories/{owner}/{name}", Templated: true),
+                new Link("/v1/rankings/events", Type: "text/event-stream")),
             Templates: new Dictionary<string, Template>(StringComparer.Ordinal)
             {
                 ["default"] = new("POST", "/v1/items", [new TemplateProperty("title", Required: true)]),
