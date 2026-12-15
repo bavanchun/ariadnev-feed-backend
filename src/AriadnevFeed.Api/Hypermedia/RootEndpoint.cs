@@ -1,5 +1,6 @@
 using AriadnevFeed.Api.Feed;
 using AriadnevFeed.Api.Identity;
+using AriadnevFeed.Api.Repositories;
 
 namespace AriadnevFeed.Api.Hypermedia;
 
@@ -24,7 +25,9 @@ internal static class RootEndpoint
             Self: new Link(self),
             FeedItems: new Link($"{feedItemsPath}{{?cursor,limit}}", Templated: true),
             Me: new Link(mePath),
-            OpenIdConfiguration: new Link(HalOpenApi.OpenIdConfigurationPath, Type: "application/json")));
+            OpenIdConfiguration: new Link(HalOpenApi.OpenIdConfigurationPath, Type: "application/json"),
+            Rankings: new Link(RepositoryMapping.RankingTemplate(self), Templated: true),
+            Repositories: new Link(RepositoryMapping.RepositoryTemplate(self), Templated: true)));
         return HalResults.Ok(context, root, RootCachePolicy);
     }
 }

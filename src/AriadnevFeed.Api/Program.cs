@@ -2,6 +2,7 @@ using AriadnevFeed.Api.Feed;
 using AriadnevFeed.Api.Hosting;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Api.Identity;
+using AriadnevFeed.Api.Repositories;
 using AriadnevFeed.Contracts.Ingestion.V1;
 using AriadnevFeed.Infrastructure.Feed;
 using AriadnevFeed.Infrastructure.Platform;
@@ -109,6 +110,8 @@ versions.MapGet(string.Empty, RootEndpoint.Get)
     .ProducesProblem(StatusCodes.Status406NotAcceptable)
     .ProducesProblem(StatusCodes.Status500InternalServerError);
 versions.MapFeedEndpoints();
+versions.MapRankingEndpoints();
+versions.MapRepositoryEndpoints();
 versions.MapCurrentUserEndpoint();
 
 await app.RunAsync().ConfigureAwait(false);

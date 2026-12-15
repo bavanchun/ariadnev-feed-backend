@@ -1,6 +1,7 @@
 using System.Net;
 using AriadnevFeed.Application;
 using AriadnevFeed.Application.Repositories;
+using AriadnevFeed.Application.Repositories.Queries;
 using AriadnevFeed.Infrastructure.Outbound;
 using AriadnevFeed.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -16,6 +17,10 @@ public static class RepositoriesServices
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddModuleDbContext<RepositoriesDbContext>();
+        services.AddScoped<IRepositoryReader, RepositoryReader>();
+        services.AddQuery<GetRanking, RankingResult, GetRankingHandler>();
+        services.AddQuery<GetRepository, RepositoryView?, GetRepositoryHandler>();
+        services.AddQuery<GetStarHistory, StarHistoryView?, GetStarHistoryHandler>();
         return services;
     }
 
