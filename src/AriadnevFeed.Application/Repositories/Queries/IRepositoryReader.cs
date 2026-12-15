@@ -55,6 +55,9 @@ public interface IRepositoryReader
         int take,
         CancellationToken cancellationToken);
 
+    /// <summary>The <paramref name="take"/> most recent ranking publications, newest first.</summary>
+    Task<IReadOnlyList<RankingPublicationRow>> ListLatestPublicationsAsync(int take, CancellationToken cancellationToken);
+
     Task<StarHistoryRows> ListStarHistoryAsync(
         Guid repositoryId,
         DateOnly firstDay,

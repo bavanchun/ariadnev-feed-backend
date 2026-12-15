@@ -50,6 +50,22 @@ public static class RepositoriesTelemetry
     public static readonly Counter<long> RankingsLate =
         Meter.CreateCounter<long>("ariadnevfeed.repositories.rankings_late");
 
+    /// <summary>Ranking event streams open on this instance.</summary>
+    public static readonly UpDownCounter<long> LiveConnections =
+        Meter.CreateUpDownCounter<long>("ariadnevfeed.repositories.live.connections");
+
+    /// <summary>Ranking event streams refused because the instance holds its maximum.</summary>
+    public static readonly Counter<long> LiveConnectionsRejected =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.live.connections_rejected");
+
+    /// <summary>Ranking events written to streams, replayed ones included.</summary>
+    public static readonly Counter<long> LiveEventsSent =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.live.events_sent");
+
+    /// <summary>Polls for a new ranking publication that failed.</summary>
+    public static readonly Counter<long> LiveWatchFailures =
+        Meter.CreateCounter<long>("ariadnevfeed.repositories.live.watch_failures");
+
     public const string DiscoverSpan = "discover repositories";
     public const string ArchiveSpan = "import gh archive";
     public const string SweepSpan = "collect star snapshots";

@@ -36,6 +36,68 @@ public sealed class RepositoriesContractTests
     }
 
     [Fact]
+    public async Task TheRootAdvertisesTheRankingEventStreamAsLiveUpdates()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var factory = new WebApplicationFactory<ApiHost>();
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/v1");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(HalNegotiation.HalForms));
+        using var response = await client.SendAsync(request, token);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+        var liveUpdates = document.RootElement.GetProperty("_links").GetProperty("liveUpdates");
+        Assert.Equal("/v1/rankings/events", liveUpdates.GetProperty("href").GetString());
+        Assert.Equal("text/event-stream", liveUpdates.GetProperty("type").GetString());
+        Assert.False(liveUpdates.TryGetProperty("templated", out _));
+    }
+
+    [Fact]
+    public async Task OpenApiDeclaresTheRankingEventStreamAsTheOnlyEventStreamOperation()
+    {
+        using var document = await ReadContractAsync();
+        var root = document.RootElement;
+        AssertRequired(root.GetProperty("components").GetProperty("schemas"), "RootLinks", "liveUpdates");
+
+        var operation = root.GetProperty("paths").GetProperty("/v1/rankings/events").GetProperty("get");
+        Assert.Equal("getRankingEvents", operation.GetProperty("operationId").GetString());
+        Assert.False(operation.TryGetProperty("security", out _));
+        var parameter = Assert.Single(operation.GetProperty("parameters").EnumerateArray());
+        Assert.Equal("Last-Event-ID", parameter.GetProperty("name").GetString());
+        Assert.Equal("header", parameter.GetProperty("in").GetString());
+        Assert.False(parameter.TryGetProperty("required", out var required) && required.GetBoolean());
+        Assert.Equal("string", parameter.GetProperty("schema").GetProperty("type").GetString());
+        Assert.Contains("rankings-published", operation.GetProperty("description").GetString(), StringComparison.Ordinal);
+
+        var responses = operation.GetProperty("responses");
+        var ok = responses.GetProperty("200");
+        var content = Assert.Single(ok.GetProperty("content").EnumerateObject());
+        Assert.Equal("text/event-stream", content.Name);
+        Assert.Equal("string", content.Value.GetProperty("schema").GetProperty("type").GetString());
+        Assert.Contains("Last-Event-ID", ok.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.True(ok.GetProperty("headers").TryGetProperty("Cache-Control", out _));
+        Assert.False(ok.GetProperty("headers").TryGetProperty("ETag", out _));
+        Assert.False(responses.TryGetProperty("304", out _));
+
+        foreach (var status in new[] { "400", "406", "429", "500", "503" })
+        {
+            Assert.Equal(ProblemSchema, responses.GetProperty(status).GetProperty("content").GetProperty(Problems.MediaType).GetProperty("schema").GetProperty("$ref").GetString());
+        }
+
+        Assert.Equal("integer", responses.GetProperty("503").GetProperty("headers").GetProperty("Retry-After").GetProperty("schema").GetProperty("type").GetString());
+
+        // Every other operation keeps the HAL and Problem Details media types.
+        var eventStreams = root.GetProperty("paths").EnumerateObject()
+            .SelectMany(static path => path.Value.EnumerateObject().Select(method => (Path: path.Name, Operation: method.Value)))
+            .Where(static entry => entry.Operation.GetProperty("responses").EnumerateObject()
+                .Any(static response => response.Value.TryGetProperty("content", out var media) && media.TryGetProperty("text/event-stream", out _)))
+            .Select(static entry => entry.Path)
+            .ToArray();
+        Assert.Equal(["/v1/rankings/events"], eventStreams);
+    }
+
+    [Fact]
     public async Task OpenApiDeclaresTheThreeCacheableOperations()
     {
         using var document = await ReadContractAsync();

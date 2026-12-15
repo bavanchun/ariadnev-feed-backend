@@ -1,6 +1,7 @@
 using AriadnevFeed.Api.Feed;
 using AriadnevFeed.Api.Identity;
 using AriadnevFeed.Api.Repositories;
+using AriadnevFeed.Api.Repositories.Live;
 
 namespace AriadnevFeed.Api.Hypermedia;
 
@@ -20,6 +21,8 @@ internal static class RootEndpoint
             ?? throw new InvalidOperationException("The feed item collection route was not found.");
         var mePath = links.GetPathByName(context, CurrentUserEndpoint.RouteName)
             ?? throw new InvalidOperationException("The current user route was not found.");
+        var liveUpdatesPath = links.GetPathByName(context, RankingEventEndpoints.RouteName)
+            ?? throw new InvalidOperationException("The ranking events route was not found.");
 
         var root = new RootResource(new RootLinks(
             Self: new Link(self),
@@ -27,7 +30,8 @@ internal static class RootEndpoint
             Me: new Link(mePath),
             OpenIdConfiguration: new Link(HalOpenApi.OpenIdConfigurationPath, Type: "application/json"),
             Rankings: new Link(RepositoryMapping.RankingTemplate(self), Templated: true),
-            Repositories: new Link(RepositoryMapping.RepositoryTemplate(self), Templated: true)));
+            Repositories: new Link(RepositoryMapping.RepositoryTemplate(self), Templated: true),
+            LiveUpdates: new Link(liveUpdatesPath, Type: RankingEventFormat.MediaType)));
         return HalResults.Ok(context, root, RootCachePolicy);
     }
 }

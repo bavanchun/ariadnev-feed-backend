@@ -726,6 +726,139 @@
         }
       }
     },
+    "/v1/rankings/events": {
+      "get": {
+        "tags": [
+          "RankingEventEndpoints"
+        ],
+        "summary": "Stream ranking publications",
+        "description": "Notifies the client each time new rankings are published, about once a day. A server-sent events stream. It opens with `retry: 10000`. Each event is `id: <asOf>`, `event: rankings-published` and one `data:` line of JSON: `{\"asOf\":\"YYYY-MM-DD\",\"periods\":[\"day\",\"week\",\"month\"],\"publishedAt\":\"<RFC 3339 time>\"}`. An event is a notice only; refetch the rankings it names. A `: keep-alive` comment is sent every 20 seconds, and the stream completes after 13.5 to 15 minutes, a random share shorter so streams do not all end together. When it replays nothing, the opening frame also carries `id:` with the newest publication date, so a client that never received an event still reconnects with `Last-Event-ID`. Reconnect with `Last-Event-ID` set to the last event ID to receive the publications missed since, at most the last 7; an ID that is not a date is ignored.",
+        "operationId": "getRankingEvents",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "The ID of the last event the client received, which an EventSource sends on reconnect. The publications after it are replayed, at most the last 7; a value that is not a date is ignored.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before making a subsequent request.",
+                "schema": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A server-sent events stream. It opens with `retry: 10000`. Each event is `id: <asOf>`, `event: rankings-published` and one `data:` line of JSON: `{\"asOf\":\"YYYY-MM-DD\",\"periods\":[\"day\",\"week\",\"month\"],\"publishedAt\":\"<RFC 3339 time>\"}`. An event is a notice only; refetch the rankings it names. A `: keep-alive` comment is sent every 20 seconds, and the stream completes after 13.5 to 15 minutes, a random share shorter so streams do not all end together. When it replays nothing, the opening frame also carries `id:` with the newest publication date, so a client that never received an event still reconnects with `Last-Event-ID`. Reconnect with `Last-Event-ID` set to the last event ID to receive the publications missed since, at most the last 7; an ID that is not a date is ignored.",
+            "headers": {
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Always no-store: the stream is never cached.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not Acceptable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No stream is available: every slot of this instance is taken, or it has not read the publications yet.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before opening the stream again.",
+                "schema": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/repositories/{owner}/{name}": {
       "get": {
         "tags": [
@@ -2003,7 +2136,8 @@
           "me",
           "openidConfiguration",
           "rankings",
-          "repositories"
+          "repositories",
+          "liveUpdates"
         ],
         "type": "object",
         "properties": {
@@ -2023,6 +2157,9 @@
             "$ref": "#/components/schemas/Link"
           },
           "repositories": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "liveUpdates": {
             "$ref": "#/components/schemas/Link"
           }
         }
@@ -2204,6 +2341,9 @@
     },
     {
       "name": "RankingEndpoints"
+    },
+    {
+      "name": "RankingEventEndpoints"
     },
     {
       "name": "RepositoryEndpoints"

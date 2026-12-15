@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: cc74531ae8efaae28a5d1ccf80ab3d101a76659b3014b4446dd4640a2dcbe5ec
+source_sha256: 5aea6f652c8b590a18c68b0249f933363c39a1ae368ce6d905f94d3300055217
 ---
 
 # Backend AriadnevFeed
@@ -165,6 +165,7 @@ Ghi công nguồn được thể hiện bằng tên nguồn kèm đường dẫn
   - `ariadnevfeed.repositories.candidates` (counter, tag `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, và `reason` khi bị bỏ qua).
   - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, từ 0 đến 1), `ariadnevfeed.repositories.sweep_duration` (histogram, giây) và `ariadnevfeed.repositories.partition_failures` (counter).
   - `ariadnevfeed.repositories.rankings_published` và `ariadnevfeed.repositories.ranking_eligible` (counter và gauge, tag `period` = `day`/`week`/`month`), `ariadnevfeed.repositories.last_publication_age` (gauge, số giây từ lần công bố bảng xếp hạng gần nhất) và `ariadnevfeed.repositories.rankings_late` (counter).
+- **Metric của luồng xếp hạng** (cùng meter, host API): `ariadnevfeed.repositories.live.connections` (up-down counter, số luồng đang mở), `ariadnevfeed.repositories.live.connections_rejected` (counter, số luồng bị từ chối khi đạt giới hạn), `ariadnevfeed.repositories.live.events_sent` (counter, kể cả sự kiện phát lại) và `ariadnevfeed.repositories.live.watch_failures` (counter, số lần kiểm tra công bố mới bị lỗi).
 
 ## Truy cập GitHub API
 
@@ -273,10 +274,11 @@ Mọi endpoint REST công khai đều đặt dưới `/v1`, tuân thủ thương
 
 | Đường dẫn | Xác thực | Mô tả |
 |---|---|---|
-| `GET /v1` | không | Tài nguyên gốc cung cấp `_links.self`, `_links.feedItems` dạng template, `_links.me`, `_links.openidConfiguration`, cùng `_links.rankings` và `_links.repositories` dạng template. |
+| `GET /v1` | không | Tài nguyên gốc cung cấp `_links.self`, `_links.feedItems` dạng template, `_links.me`, `_links.openidConfiguration`, `_links.rankings` và `_links.repositories` dạng template, cùng `_links.liveUpdates` (`type: text/event-stream`). |
 | `GET /v1/feed/items` | không | Danh sách mục tin phân trang (`cursor`, `limit` 1–50, mặc định 20), sắp xếp mới nhất trước theo `listedAt` rồi đến `id`, kèm `_embedded.items` và `_links.next` khi còn trang kế. |
 | `GET /v1/feed/items/{id}` | không | Chi tiết một mục tin kèm `_embedded.source` (`_links.site` tới trang nguồn) và `_links.original` (`text/html`) tới bài viết gốc. |
 | `GET /v1/rankings/{period}` | không | Bảng xếp hạng mới nhất đã công bố cho `day`, `week` hoặc `month` theo số sao tăng ròng (`cursor`, `limit` 1–100, mặc định 50; chỉ đọc được 100 vị trí đầu), kèm `languages`, `_embedded.entries` (mỗi mục có `_embedded.repository`) và `_links.next` khi còn trang kế. Trả về `404` với problem type `https://feed.ariadnev.com/problems/ranking-not-published` cho tới khi kỳ đó được công bố lần đầu. |
+| `GET /v1/rankings/events` | không | Server-sent events (`text/event-stream`, `Cache-Control: no-store`) báo mỗi lần công bố bảng xếp hạng: đầu tiên là `retry: 10000`, sau đó là các sự kiện có `id` là ngày as-of, `event: rankings-published` và `data` dạng JSON (`asOf`, `periods`, `publishedAt`). Khi không có gì để phát lại, frame mở đầu còn mang `id:` là ngày công bố mới nhất, nên client chưa từng nhận sự kiện nào vẫn kết nối lại với `Last-Event-ID`. Cứ 20 giây có một comment `: keep-alive`, và luồng kết thúc sau 15 phút trừ đi một phần ngẫu nhiên tối đa một phần mười (không bao giờ ngắn hơn một chu kỳ heartbeat), để các luồng mở cùng lúc không kết thúc cùng lúc. `Last-Event-ID` phát lại các lần công bố bị lỡ từ đó, tối đa 7 lần gần nhất; giá trị không phải ngày bị bỏ qua. Các luồng đọc những lần công bố mới nhất từ bộ nhớ và không giữ kết nối cơ sở dữ liệu nào. `Accept` phải chấp nhận `text/event-stream` (nếu không thì `406`). Mỗi instance giữ tối đa 1.000 luồng và trả về `503` kèm `Retry-After: 30` khi vượt mức đó. Instance cũng trả về `503` kèm `Retry-After: 30` khi không đọc được các lần công bố: một luồng mới chờ chúng tối đa một chu kỳ kiểm tra (không quá 10 giây). Mỗi instance đọc các lần công bố mới nhất một lần khi khởi động và sau đó mỗi 15 giây. `Repositories:Live` đặt `PollInterval`, `HeartbeatInterval` (tối đa 100 giây), `MaxLifetime` và `MaxConnections`. |
 | `GET /v1/repositories/{owner}/{name}` | không | Một repository đang theo dõi kèm số sao tăng, `trend` 90 ngày, `weeklyRank`, `weeklyRankHistory` và `dailyNetChange` 30 ngày, cùng tối đa bốn repository liên quan trong `_embedded.related`. Tên cũ trả về tên hiện tại trong `_links.self`; repository không có, đã mất (`gone`) hoặc bị loại trừ trả về `404`, còn owner hoặc name sai định dạng trả về `400`, báo lỗi dưới `errors.owner` hoặc `errors.name`. |
 | `GET /v1/repositories/{owner}/{name}/star-history` | không | Tối đa 366 ngày số sao đã lưu, cửa sổ mới nhất trước (`cursor`), kèm `_links.previous` tới cửa sổ cũ hơn khi còn. |
 | `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `roles`, `_links.self`). `roles` liệt kê tên các vai trò tài khoản đang giữ theo thứ tự ordinal và rỗng với thành viên không có vai trò nào; hiện chưa có gì ở production gán vai trò. |
@@ -287,6 +289,7 @@ curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/
 curl --fail -H 'Accept: application/hal+json' 'http://localhost:18081/v1/feed/items/<item-id>'
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/rankings/week?limit=100'
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/repositories/<owner>/<name>'
+curl --fail -N -H 'Accept: text/event-stream' 'http://localhost:18081/v1/rankings/events'
 curl --fail -H 'Accept: application/prs.hal-forms+json' -H "Authorization: Bearer $ACCESS_TOKEN" 'http://localhost:18081/v1/me'
 ```
 
