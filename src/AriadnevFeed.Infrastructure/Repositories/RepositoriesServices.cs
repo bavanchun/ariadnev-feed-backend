@@ -20,7 +20,7 @@ public static class RepositoriesServices
         services.AddScoped<IRepositoryReader, RepositoryReader>();
         services.AddQuery<GetRanking, RankingResult, GetRankingHandler>();
         services.AddQuery<GetRepository, RepositoryView?, GetRepositoryHandler>();
-        services.AddQuery<GetStarHistory, StarHistoryView?, GetStarHistoryHandler>();
+        services.AddQuery<GetStarHistory, StarHistoryResult, GetStarHistoryHandler>();
         return services;
     }
 

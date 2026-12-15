@@ -5,8 +5,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using AriadnevFeed.Api.Hypermedia;
+using AriadnevFeed.Api.Repositories;
 using AriadnevFeed.Application;
 using AriadnevFeed.Application.Repositories;
+using AriadnevFeed.Application.Repositories.Queries;
 using AriadnevFeed.Domain.Repositories;
 using AriadnevFeed.Infrastructure.Persistence;
 using AriadnevFeed.Infrastructure.Platform;
@@ -33,10 +35,15 @@ public sealed class RepositoriesApiTests(PlatformContainers platform) : IClassFi
 
     private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
 
+    // Every time the seed writes comes from Today, so a run that crosses midnight UTC still sees one day.
+    private static readonly DateTimeOffset Now = new(Today.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
+
     // Repository i gains i + 1 stars a day; i % 4 picks Rust, Go, TypeScript or none, and odd ones share a topic.
     private static readonly string[] LanguagesByGain = ["TypeScript", "Go", "Rust"];
     private static readonly string[] RelatedToTheTopRepository = ["repo-117", "repo-115", "repo-113", "repo-111"];
     private static readonly int[] PlacesAfterTheGoneLeader = [2, 3];
+    private static readonly int[] PlacesAroundTheExcludedThird = [1, 2, 4];
+    private static readonly string[] RelatedWithoutTheExcluded = ["repo-115", "repo-113", "repo-111", "repo-109"];
 
     private WebApplicationFactory<ApiHost> _factory = null!;
     private HttpClient _client = null!;
@@ -154,8 +161,10 @@ public sealed class RepositoriesApiTests(PlatformContainers platform) : IClassFi
     [InlineData("/v1/rankings/week?limit=5&limit=6", "limit")]
     [InlineData("/v1/rankings/week?cursor=tampered", "cursor")]
     [InlineData("/v1/rankings/week?cursor=", "cursor")]
-    [InlineData("/v1/repositories/-acme/repo-1", "name")]
+    [InlineData("/v1/repositories/-acme/repo-1", "owner")]
     [InlineData("/v1/repositories/acme/repo%201", "name")]
+    [InlineData("/v1/repositories/-acme/repo-1/star-history", "owner")]
+    [InlineData("/v1/repositories/acme/repo%201/star-history", "name")]
     [InlineData("/v1/repositories/acme/repo-1/star-history?cursor=tampered", "cursor")]
     public async Task MalformedParametersAnswerBadRequestProblems(string path, string field)
     {
@@ -167,11 +176,24 @@ public sealed class RepositoriesApiTests(PlatformContainers platform) : IClassFi
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(Problems.MediaType, response.Content.Headers.ContentType?.MediaType);
         using var problem = await ReadJsonAsync(response);
-        Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty(field, out _));
+        var errors = problem.RootElement.GetProperty("errors");
+        Assert.Equal(field, Assert.Single(errors.EnumerateObject()).Name);
     }
 
     [Fact]
-    public async Task ACursorOfAnotherPeriodOrPastTheReachablePlacesIsRejected()
+    public async Task AnInvalidOwnerAndNameAreReportedEachUnderItsOwnField()
+    {
+        using var response = await GetAsync("/v1/repositories/-acme/repo%201");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var problem = await ReadJsonAsync(response);
+        var errors = problem.RootElement.GetProperty("errors");
+        Assert.True(errors.TryGetProperty("owner", out _));
+        Assert.True(errors.TryGetProperty("name", out _));
+    }
+
+    [Fact]
+    public async Task ACursorOfAnotherPeriodIsRejected()
     {
         await using var seed = await Seeder.CreateAsync(platform);
         await seed.SeedStandardAsync();
@@ -183,6 +205,36 @@ public sealed class RepositoriesApiTests(PlatformContainers platform) : IClassFi
         Assert.Equal(HttpStatusCode.BadRequest, crossed.StatusCode);
         using var problem = await ReadJsonAsync(crossed);
         Assert.Equal("Invalid cursor", problem.RootElement.GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task AWellFormedCursorPastTheReachablePlacesOrOfAnUnpublishedRunIsRejected()
+    {
+        await using var seed = await Seeder.CreateAsync(platform);
+        await seed.SeedStandardAsync();
+        using var week = await GetAsync("/v1/rankings/week");
+        using var weekPage = await ReadJsonAsync(week);
+        var issued = Href(weekPage.RootElement, "next").Split("cursor=")[1].Split('&')[0];
+        Assert.True(RepositoryCursors.TryDecodeRanking(issued, out var position));
+
+        foreach (var cursor in new[]
+                 {
+                     RepositoryCursors.EncodeRanking(position! with { Rank = 100 }),
+                     RepositoryCursors.EncodeRanking(position with { Rank = int.MaxValue }),
+                     RepositoryCursors.EncodeRanking(new RankingPosition(Guid.CreateVersion7(), 10)),
+                 })
+        {
+            using var response = await GetAsync($"/v1/rankings/week?cursor={cursor}");
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal(Problems.MediaType, response.Content.Headers.ContentType?.MediaType);
+            using var problem = await ReadJsonAsync(response);
+            Assert.Equal("Invalid cursor", problem.RootElement.GetProperty("title").GetString());
+            Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("cursor", out _));
+        }
+
+        // A cursor on the ninety-ninth place still answers: the hundredth place follows it.
+        using var last = await GetAsync($"/v1/rankings/week?cursor={RepositoryCursors.EncodeRanking(position! with { Rank = 99 })}");
+        Assert.Equal(HttpStatusCode.OK, last.StatusCode);
     }
 
     [Fact]
@@ -258,6 +310,67 @@ public sealed class RepositoriesApiTests(PlatformContainers platform) : IClassFi
     }
 
     [Fact]
+    public async Task AnExcludedRepositoryIsHiddenWhileTheOthersKeepTheirPlaces()
+    {
+        await using var seed = await Seeder.CreateAsync(platform);
+        await seed.SeedStandardAsync();
+        var goBefore = await LanguageGainAsync("Go");
+        await seed.ExcludeAsync(117);
+
+        foreach (var path in new[] { $"/v1/repositories/{Owner}/repo-117", $"/v1/repositories/{Owner}/repo-117/star-history" })
+        {
+            using var response = await GetAsync(path);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal(Problems.MediaType, response.Content.Headers.ContentType?.MediaType);
+        }
+
+        using var leader = await GetAsync($"/v1/repositories/{Owner}/repo-119");
+        using var leaderDocument = await ReadJsonAsync(leader);
+        Assert.Equal(
+            RelatedWithoutTheExcluded,
+            leaderDocument.RootElement.GetProperty("_embedded").GetProperty("related").EnumerateArray()
+                .Select(item => item.GetProperty("name").GetString()).ToArray());
+
+        using var ranking = await GetAsync("/v1/rankings/week?limit=3");
+        using var rankingDocument = await ReadJsonAsync(ranking);
+        var entries = rankingDocument.RootElement.GetProperty("_embedded").GetProperty("entries");
+        Assert.Equal(PlacesAroundTheExcludedThird, entries.EnumerateArray().Select(entry => entry.GetProperty("rank").GetInt32()).ToArray());
+        Assert.DoesNotContain(
+            entries.EnumerateArray(),
+            entry => string.Equals(
+                entry.GetProperty("_embedded").GetProperty("repository").GetProperty("name").GetString(),
+                "repo-117",
+                StringComparison.Ordinal));
+
+        // Repository i gains i + 1 stars a day, so the excluded Go repository took 7 * 118 stars out of Go's week.
+        Assert.Equal(goBefore - (7 * 118), await LanguageGainAsync("Go"));
+    }
+
+    [Fact]
+    public async Task AStarHistoryCursorOutsideTheRepositoryHistoryIsRejected()
+    {
+        await using var seed = await Seeder.CreateAsync(platform);
+        await seed.SeedStandardAsync();
+        var path = $"/v1/repositories/{Owner}/repo-0/star-history";
+
+        foreach (var end in new[] { Today.AddDays(1), DateOnly.MaxValue, Today.AddDays(-HistoryDays - 1), DateOnly.MinValue })
+        {
+            using var response = await GetAsync($"{path}?cursor={RepositoryCursors.EncodeStarHistory(end)}");
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal(Problems.MediaType, response.Content.Headers.ContentType?.MediaType);
+            using var problem = await ReadJsonAsync(response);
+            Assert.Equal("Invalid cursor", problem.RootElement.GetProperty("title").GetString());
+            Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("cursor", out _));
+        }
+
+        foreach (var end in new[] { Today, Today.AddDays(-HistoryDays) })
+        {
+            using var response = await GetAsync($"{path}?cursor={RepositoryCursors.EncodeStarHistory(end)}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task TheStarHistoryWalksBackThroughOlderWindows()
     {
         await using var seed = await Seeder.CreateAsync(platform);
@@ -330,6 +443,16 @@ public sealed class RepositoriesApiTests(PlatformContainers platform) : IClassFi
         Assert.Equal(4, await commands.CountAsync(_client, "/v1/rankings/week?limit=3"));
         Assert.Equal(4, await commands.CountAsync(_client, $"/v1/repositories/{Owner}/repo-60"));
         Assert.Equal(2, await commands.CountAsync(_client, $"/v1/repositories/{Owner}/repo-60/star-history"));
+    }
+
+    private async Task<long> LanguageGainAsync(string language)
+    {
+        using var response = await GetAsync("/v1/rankings/week?limit=1").ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = await ReadJsonAsync(response).ConfigureAwait(false);
+        return document.RootElement.GetProperty("languages").EnumerateArray()
+            .Single(item => string.Equals(item.GetProperty("language").GetString(), language, StringComparison.Ordinal))
+            .GetProperty("gain").GetInt64();
     }
 
     private static void AssertCacheable(HttpResponseMessage response, string mediaType, string cacheControl)
@@ -491,17 +614,20 @@ public sealed class RepositoriesApiTests(PlatformContainers platform) : IClassFi
             await using (scope.ConfigureAwait(false))
             {
                 await scope.ServiceProvider.GetRequiredService<Dispatcher>().SendAsync(
-                    new ComputeRankings(asOf, DateTimeOffset.UtcNow, Late: false, new HashSet<string>(StringComparer.Ordinal)),
+                    new ComputeRankings(asOf, Now, Late: false, new HashSet<string>(StringComparer.Ordinal)),
                     Token).ConfigureAwait(false);
             }
         }
 
         public Task RenameAsync(int index, string name) =>
             InUnitOfWorkAsync((store, token) => store.RecordReadingAsync(
-                _ids[index], Metadata(index, name, StarsOn(index, 0)), Today, DateTimeOffset.UtcNow, token));
+                _ids[index], Metadata(index, name, StarsOn(index, 0)), Today, Now, token));
 
         public Task MarkGoneAsync(int index) =>
-            InUnitOfWorkAsync((store, token) => store.MarkGoneAsync(_ids[index], DateTimeOffset.UtcNow, token));
+            InUnitOfWorkAsync((store, token) => store.MarkGoneAsync(_ids[index], Now, token));
+
+        public Task ExcludeAsync(int index) =>
+            InUnitOfWorkAsync((store, token) => store.ExcludeByIdAsync([_ids[index]], Now, token));
 
         public Task AddOldCountAsync(int index, DateOnly day, int stars) =>
             InUnitOfWorkAsync((store, token) => store.AddSnapshotsAsync(

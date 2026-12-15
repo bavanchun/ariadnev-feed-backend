@@ -1,6 +1,6 @@
 ---
 source: README.md
-source_sha256: 996b98f1a31b7ca3089a8827cfce20554d39a2ec7d5a9ba861f90e47512c94e5
+source_sha256: cc74531ae8efaae28a5d1ccf80ab3d101a76659b3014b4446dd4640a2dcbe5ec
 ---
 
 # Backend AriadnevFeed
@@ -277,7 +277,7 @@ Mọi endpoint REST công khai đều đặt dưới `/v1`, tuân thủ thương
 | `GET /v1/feed/items` | không | Danh sách mục tin phân trang (`cursor`, `limit` 1–50, mặc định 20), sắp xếp mới nhất trước theo `listedAt` rồi đến `id`, kèm `_embedded.items` và `_links.next` khi còn trang kế. |
 | `GET /v1/feed/items/{id}` | không | Chi tiết một mục tin kèm `_embedded.source` (`_links.site` tới trang nguồn) và `_links.original` (`text/html`) tới bài viết gốc. |
 | `GET /v1/rankings/{period}` | không | Bảng xếp hạng mới nhất đã công bố cho `day`, `week` hoặc `month` theo số sao tăng ròng (`cursor`, `limit` 1–100, mặc định 50; chỉ đọc được 100 vị trí đầu), kèm `languages`, `_embedded.entries` (mỗi mục có `_embedded.repository`) và `_links.next` khi còn trang kế. Trả về `404` với problem type `https://feed.ariadnev.com/problems/ranking-not-published` cho tới khi kỳ đó được công bố lần đầu. |
-| `GET /v1/repositories/{owner}/{name}` | không | Một repository đang theo dõi kèm số sao tăng, `trend` 90 ngày, `weeklyRank`, `weeklyRankHistory` và `dailyNetChange` 30 ngày, cùng tối đa bốn repository liên quan trong `_embedded.related`. Tên cũ trả về tên hiện tại trong `_links.self`; repository không có, đã mất (`gone`) hoặc bị loại trừ trả về `404`, còn owner hoặc name sai định dạng trả về `400`. |
+| `GET /v1/repositories/{owner}/{name}` | không | Một repository đang theo dõi kèm số sao tăng, `trend` 90 ngày, `weeklyRank`, `weeklyRankHistory` và `dailyNetChange` 30 ngày, cùng tối đa bốn repository liên quan trong `_embedded.related`. Tên cũ trả về tên hiện tại trong `_links.self`; repository không có, đã mất (`gone`) hoặc bị loại trừ trả về `404`, còn owner hoặc name sai định dạng trả về `400`, báo lỗi dưới `errors.owner` hoặc `errors.name`. |
 | `GET /v1/repositories/{owner}/{name}/star-history` | không | Tối đa 366 ngày số sao đã lưu, cửa sổ mới nhất trước (`cursor`), kèm `_links.previous` tới cửa sổ cũ hơn khi còn. |
 | `GET /v1/me` | `Bearer` token (scope `api`) | Hồ sơ người dùng hiện tại đã xác thực (`id`, `displayName`, `githubLogin`, `avatarUrl`, `roles`, `_links.self`). `roles` liệt kê tên các vai trò tài khoản đang giữ theo thứ tự ordinal và rỗng với thành viên không có vai trò nào; hiện chưa có gì ở production gán vai trò. |
 
@@ -291,7 +291,7 @@ curl --fail -H 'Accept: application/prs.hal-forms+json' -H "Authorization: Beare
 ```
 
 - **Phân trang**: `cursor` là chuỗi mờ (tối đa 200 ký tự); client chỉ cần đi theo `_links.next.href` cho đến khi trường này không còn ở trang cuối. Cursor vẫn giữ nguyên hiệu lực khi có mục tin mới xuất hiện ở đầu danh sách.
-- **Phân trang bảng xếp hạng và lịch sử sao**: cursor của bảng xếp hạng giữ mọi trang của một lượt đọc trên cùng một lần công bố; cursor của lịch sử sao chỉ điểm kết thúc của cửa sổ cũ hơn kế tiếp.
+- **Phân trang bảng xếp hạng và lịch sử sao**: cursor của bảng xếp hạng giữ mọi trang của một lượt đọc trên cùng một lần công bố; cursor của lịch sử sao chỉ điểm kết thúc của cửa sổ cũ hơn kế tiếp. Cursor đúng định dạng nhưng trỏ tới một lần xếp hạng không còn được công bố, một vị trí sau hạng 100, hoặc một cửa sổ lịch sử sao nằm ngoài lịch sử đã lưu của repository sẽ trả về `400`.
 - **Lưu đệm (caching)**: `GET /v1`, `GET /v1/feed/items`, và `GET /v1/feed/items/{id}` gửi `Cache-Control: public, max-age=60` kèm `ETag` mạnh và trả về `304 Not Modified` khi khớp `If-None-Match`. Bảng xếp hạng và repository gửi `max-age=300`, lịch sử sao gửi `max-age=3600`, với cùng cách xử lý `ETag`. `GET /v1/me` gửi `Cache-Control: private, no-store`, `Vary: Authorization, Accept`, và không gửi `ETag`.
 
 ## Giấy phép phụ thuộc

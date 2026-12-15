@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 
 namespace AriadnevFeed.Domain.Repositories;
@@ -21,7 +22,7 @@ public sealed partial record RepositoryFullName
 
     public static bool TryCreate(string? owner, string? name, out RepositoryFullName? fullName)
     {
-        fullName = owner is not null && name is not null && IsValidOwner(owner) && IsValidName(name)
+        fullName = IsValidOwner(owner) && IsValidName(name)
             ? new RepositoryFullName(owner, name)
             : null;
         return fullName is not null;
@@ -46,10 +47,14 @@ public sealed partial record RepositoryFullName
 
     public override string ToString() => $"{Owner}/{Name}";
 
-    private static bool IsValidOwner(string owner) => OwnerPattern().IsMatch(owner);
+    /// <summary>Whether <paramref name="owner"/> is a valid GitHub account name.</summary>
+    public static bool IsValidOwner([NotNullWhen(true)] string? owner) => owner is not null && OwnerPattern().IsMatch(owner);
 
-    // "." and ".." fit the character set but are path segments, not repository names.
-    private static bool IsValidName(string name) => name is not ("." or "..") && NamePattern().IsMatch(name);
+    /// <summary>
+    /// Whether <paramref name="name"/> is a valid GitHub repository name. "." and ".." fit the character set but
+    /// are path segments, not repository names.
+    /// </summary>
+    public static bool IsValidName([NotNullWhen(true)] string? name) => name is not null && name is not ("." or "..") && NamePattern().IsMatch(name);
 
     [GeneratedRegex(@"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex OwnerPattern();

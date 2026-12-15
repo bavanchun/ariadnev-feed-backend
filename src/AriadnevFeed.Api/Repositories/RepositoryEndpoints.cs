@@ -61,13 +61,19 @@ internal static class RepositoryEndpoints
             return negotiationError;
         }
 
-        if (!RepositoryFullName.TryCreate(owner, name, out var fullName))
+        var errors = NameErrors(owner, name);
+        if (errors.Count > 0)
         {
-            return InvalidName();
+            return Problems.BadRequest(
+                errors.Count > 1 ? "Invalid request parameters" : "Invalid " + errors.Keys.Single(),
+                "One or more request parameters are invalid.",
+                errors);
         }
 
+        var fullName = RepositoryFullName.Create(owner, name);
+
         var repository = await dispatcher
-            .QueryAsync<GetRepository, RepositoryView?>(new GetRepository(fullName!), cancellationToken)
+            .QueryAsync<GetRepository, RepositoryView?>(new GetRepository(fullName), cancellationToken)
             .ConfigureAwait(false);
         if (repository is null)
         {
@@ -92,11 +98,7 @@ internal static class RepositoryEndpoints
             return negotiationError;
         }
 
-        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        if (!RepositoryFullName.TryCreate(owner, name, out var fullName))
-        {
-            errors["name"] = [InvalidNameDetail];
-        }
+        var errors = NameErrors(owner, name);
 
         DateOnly? windowEnd = null;
         var cursorCount = context.Request.Query["cursor"].Count;
@@ -109,38 +111,55 @@ internal static class RepositoryEndpoints
             }
             else
             {
-                errors["cursor"] = ["The cursor parameter is invalid or malformed."];
+                errors["cursor"] = [InvalidCursorDetail];
             }
         }
 
         if (errors.Count > 0)
         {
             return Problems.BadRequest(
-                errors.Count > 1 ? "Invalid request parameters" : errors.ContainsKey("cursor") ? "Invalid cursor" : "Invalid repository name",
+                errors.Count > 1 ? "Invalid request parameters" : "Invalid " + errors.Keys.Single(),
                 "One or more request parameters are invalid.",
                 errors);
         }
 
-        var history = await dispatcher
-            .QueryAsync<GetStarHistory, StarHistoryView?>(new GetStarHistory(fullName!, windowEnd), cancellationToken)
+        var result = await dispatcher
+            .QueryAsync<GetStarHistory, StarHistoryResult>(
+                new GetStarHistory(RepositoryFullName.Create(owner, name), windowEnd),
+                cancellationToken)
             .ConfigureAwait(false);
-        if (history is null)
+        switch (result.Outcome)
         {
-            return NotFound();
+            case StarHistoryOutcome.NotFound:
+                return NotFound();
+            case StarHistoryOutcome.WindowOutOfRange:
+                return Problems.BadRequest(
+                    "Invalid cursor",
+                    "The cursor names a window outside this repository's history.",
+                    new Dictionary<string, string[]>(StringComparer.Ordinal) { ["cursor"] = [InvalidCursorDetail] });
         }
 
-        var resource = RepositoryMapping.ToStarHistory(history, cursor, RepositoryRouting.Paths(context, links));
+        var resource = RepositoryMapping.ToStarHistory(result.History!, cursor, RepositoryRouting.Paths(context, links));
         return HalResults.Ok(context, resource, StarHistoryCachePolicy, representation);
     }
 
-    private const string InvalidNameDetail =
-        "The owner and name must be a valid GitHub account name and repository name.";
+    private const string InvalidCursorDetail = "The cursor parameter is invalid or malformed.";
 
-    private static ProblemHttpResult InvalidName() =>
-        Problems.BadRequest(
-            "Invalid repository name",
-            InvalidNameDetail,
-            new Dictionary<string, string[]>(StringComparer.Ordinal) { ["name"] = [InvalidNameDetail] });
+    private static Dictionary<string, string[]> NameErrors(string owner, string name)
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (!RepositoryFullName.IsValidOwner(owner))
+        {
+            errors["owner"] = ["The owner must be a valid GitHub account name."];
+        }
+
+        if (!RepositoryFullName.IsValidName(name))
+        {
+            errors["name"] = ["The name must be a valid GitHub repository name."];
+        }
+
+        return errors;
+    }
 
     private static ProblemHttpResult NotFound() =>
         Problems.NotFound("Repository not found", "No tracked repository has this name.");
