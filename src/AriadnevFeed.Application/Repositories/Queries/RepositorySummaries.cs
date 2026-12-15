@@ -8,18 +8,19 @@ internal static class RepositorySummaries
         IReadOnlyList<RepositorySummaryRow> rows,
         CancellationToken cancellationToken)
     {
-        var ends = rows.Where(row => row.LastSnapshotOn is not null).Select(row => row.LastSnapshotOn!.Value).ToArray();
-        IReadOnlyList<DailyStars> counts = [];
-        if (ends.Length > 0)
-        {
-            counts = await reader
-                .ListDailyStarsAsync(
-                    [.. rows.Where(row => row.LastSnapshotOn is not null).Select(row => row.Id).Distinct()],
-                    RecentStars.FirstDayRead(ends.Min()),
-                    ends.Max(),
-                    cancellationToken)
-                .ConfigureAwait(false);
-        }
+        StarsWindow[] windows =
+        [
+            .. rows
+                .Where(row => row.LastSnapshotOn is not null)
+                .DistinctBy(row => row.Id)
+                .Select(row => new StarsWindow(
+                    row.Id,
+                    RecentStars.FirstDayRead(row.LastSnapshotOn!.Value),
+                    row.LastSnapshotOn.Value)),
+        ];
+        IReadOnlyList<DailyStars> counts = windows.Length == 0
+            ? []
+            : await reader.ListDailyStarsAsync(windows, cancellationToken).ConfigureAwait(false);
 
         var byRepository = counts.ToLookup(count => count.RepositoryId);
         var recent = new Dictionary<Guid, RecentStars>();

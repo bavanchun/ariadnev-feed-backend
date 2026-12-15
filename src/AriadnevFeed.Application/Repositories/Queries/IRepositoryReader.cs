@@ -30,11 +30,9 @@ public interface IRepositoryReader
         int take,
         CancellationToken cancellationToken);
 
-    /// <summary>The stored counts of these repositories from <paramref name="firstDay"/> to <paramref name="lastDay"/>.</summary>
+    /// <summary>The stored counts of each repository inside its own window.</summary>
     Task<IReadOnlyList<DailyStars>> ListDailyStarsAsync(
-        IReadOnlyList<Guid> repositoryIds,
-        DateOnly firstDay,
-        DateOnly lastDay,
+        IReadOnlyList<StarsWindow> windows,
         CancellationToken cancellationToken);
 
     /// <summary>The repository named <paramref name="fullNameKey"/> now, or else formerly.</summary>

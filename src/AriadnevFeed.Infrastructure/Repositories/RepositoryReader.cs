@@ -58,9 +58,15 @@ internal sealed class RepositoryReader(ModuleConnection connection) : IRepositor
 
     private const string DailyStarsSql =
         """
-        SELECT s.repository_id, s.snapshot_date, s.stars, s.captured_at
-        FROM repositories.star_snapshots s
-        WHERE s.repository_id = ANY(@ids) AND s.snapshot_date BETWEEN @from AND @to
+        SELECT w.id, s.snapshot_date, s.stars, s.captured_at
+        FROM unnest(@ids, @firstDays, @lastDays) AS w(id, first_day, last_day)
+        CROSS JOIN LATERAL (
+            SELECT s.snapshot_date, s.stars, s.captured_at
+            FROM repositories.star_snapshots s
+            WHERE s.repository_id = w.id
+              AND s.snapshot_date BETWEEN w.first_day AND w.last_day
+              AND s.snapshot_date BETWEEN @from AND @to
+            OFFSET 0) s
         """;
 
     // The current name wins over a former name that another repository once carried.
@@ -221,18 +227,26 @@ internal sealed class RepositoryReader(ModuleConnection connection) : IRepositor
     }
 
     public async Task<IReadOnlyList<DailyStars>> ListDailyStarsAsync(
-        IReadOnlyList<Guid> repositoryIds,
-        DateOnly firstDay,
-        DateOnly lastDay,
+        IReadOnlyList<StarsWindow> windows,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(repositoryIds);
+        ArgumentNullException.ThrowIfNull(windows);
+        if (windows.Count == 0)
+        {
+            return [];
+        }
+
         var command = await CreateAsync(DailyStarsSql, cancellationToken).ConfigureAwait(false);
         await using (command.ConfigureAwait(false))
         {
-            command.Parameters.Add(new NpgsqlParameter<Guid[]>("ids", [.. repositoryIds]));
-            command.Parameters.Add(new NpgsqlParameter<DateOnly>("from", firstDay));
-            command.Parameters.Add(new NpgsqlParameter<DateOnly>("to", lastDay));
+            // Each repository reads only its own window through the (repository_id, snapshot_date) index, and only the
+            // partitions that window touches. OFFSET 0 keeps the subquery from being flattened into a join that may
+            // scan the whole span of all windows; the outer bounds let the planner skip partitions outside every one.
+            command.Parameters.Add(new NpgsqlParameter<Guid[]>("ids", [.. windows.Select(window => window.RepositoryId)]));
+            command.Parameters.Add(new NpgsqlParameter<DateOnly[]>("firstDays", [.. windows.Select(window => window.FirstDay)]));
+            command.Parameters.Add(new NpgsqlParameter<DateOnly[]>("lastDays", [.. windows.Select(window => window.LastDay)]));
+            command.Parameters.Add(new NpgsqlParameter<DateOnly>("from", windows.Min(window => window.FirstDay)));
+            command.Parameters.Add(new NpgsqlParameter<DateOnly>("to", windows.Max(window => window.LastDay)));
             return await ReadAllAsync(
                     command,
                     reader => new DailyStars(
