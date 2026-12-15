@@ -63,7 +63,11 @@ public sealed class RepositoriesContractTests
         var operation = root.GetProperty("paths").GetProperty("/v1/rankings/events").GetProperty("get");
         Assert.Equal("getRankingEvents", operation.GetProperty("operationId").GetString());
         Assert.False(operation.TryGetProperty("security", out _));
-        Assert.False(operation.TryGetProperty("parameters", out _));
+        var parameter = Assert.Single(operation.GetProperty("parameters").EnumerateArray());
+        Assert.Equal("Last-Event-ID", parameter.GetProperty("name").GetString());
+        Assert.Equal("header", parameter.GetProperty("in").GetString());
+        Assert.False(parameter.TryGetProperty("required", out var required) && required.GetBoolean());
+        Assert.Equal("string", parameter.GetProperty("schema").GetProperty("type").GetString());
         Assert.Contains("rankings-published", operation.GetProperty("description").GetString(), StringComparison.Ordinal);
 
         var responses = operation.GetProperty("responses");

@@ -38,8 +38,34 @@ public sealed class RankingEventFormatTests
     [Fact]
     public void TheStreamOpensWithTheRetryHintAndKeepsAliveWithAComment()
     {
-        Assert.Equal("retry: 10000\n\n", RankingEventFormat.Retry);
+        Assert.Equal("retry: 10000\n\n", RankingEventFormat.Opening(null));
         Assert.Equal(": keep-alive\n\n", RankingEventFormat.Heartbeat);
+    }
+
+    [Fact]
+    public void TheOpeningFrameCanCarryTheNewestIdWithoutAnyData()
+    {
+        Assert.Equal("retry: 10000\nid: 2026-12-15\n\n", RankingEventFormat.Opening(Day));
+    }
+
+    [Theory]
+    [InlineData(0d, 900d)]
+    [InlineData(0.5, 855d)]
+    [InlineData(0.999999, 810.0001)]
+    public void AStreamLifetimeIsShortenedByAtMostATenth(double sample, double expectedSeconds)
+    {
+        var lifetime = RankingEventFormat.Lifetime(TimeSpan.FromMinutes(15), sample);
+
+        Assert.Equal(expectedSeconds, lifetime.TotalSeconds, precision: 3);
+        Assert.InRange(lifetime, TimeSpan.FromMinutes(13.5), TimeSpan.FromMinutes(15));
+    }
+
+    [Theory]
+    [InlineData(-0.1)]
+    [InlineData(1d)]
+    public void ALifetimeSampleOutsideTheUnitIntervalIsRefused(double sample)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => RankingEventFormat.Lifetime(TimeSpan.FromMinutes(15), sample));
     }
 
     [Theory]

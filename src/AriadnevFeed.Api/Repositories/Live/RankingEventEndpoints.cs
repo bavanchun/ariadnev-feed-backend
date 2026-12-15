@@ -2,13 +2,12 @@ using System.Globalization;
 using System.Threading.Channels;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Api.Identity;
-using AriadnevFeed.Application;
 using AriadnevFeed.Application.Repositories;
 using AriadnevFeed.Application.Repositories.Queries;
 using AriadnevFeed.Infrastructure.Repositories;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Microsoft.OpenApi;
 
@@ -34,8 +33,11 @@ public static class RankingEventEndpoints
         "`event: rankings-published` and one `data:` line of JSON: " +
         "`{\"asOf\":\"YYYY-MM-DD\",\"periods\":[\"day\",\"week\",\"month\"],\"publishedAt\":\"<RFC 3339 time>\"}`. " +
         "An event is a notice only; refetch the rankings it names. A `: keep-alive` comment is sent every 20 " +
-        "seconds, and the stream completes after 15 minutes. Reconnect with `Last-Event-ID` set to the last " +
-        "event ID to receive the publications missed since, at most the last 7; an ID that is not a date is ignored.";
+        "seconds, and the stream completes after 13.5 to 15 minutes, a random share shorter so streams do not all end " +
+        "together. When it replays nothing, the opening frame also carries `id:` with the newest publication date, " +
+        "so a client that never received an event still reconnects with `Last-Event-ID`. Reconnect with " +
+        "`Last-Event-ID` set to the last event ID to receive the publications missed since, at most the last 7; " +
+        "an ID that is not a date is ignored.";
 
     private static readonly MediaTypeHeaderValue EventStream = new(RankingEventFormat.MediaType);
 
@@ -78,57 +80,55 @@ public static class RankingEventEndpoints
     private static async Task<IResult> StreamAsync(
         HttpContext context,
         RankingEventHub hub,
-        Dispatcher dispatcher,
         IHostApplicationLifetime lifetime,
         IOptions<RepositoryLiveOptions> options,
         TimeProvider clock)
     {
         HalNegotiation.AppendVary(context.Response, HeaderNames.Accept);
-        if (!TryReadAccept(context.Request.Headers.Accept, out var acceptsEventStream))
+        if (!HalNegotiation.TryParseAcceptHeader(context.Request.Headers.Accept, out var accepted))
         {
             return Problems.BadRequest(
                 "Invalid Accept header",
                 "The Accept header could not be parsed as a valid media range list.");
         }
 
-        if (!acceptsEventStream)
+        if (HalNegotiation.Quality(accepted, EventStream) == 0)
         {
             return Problems.NotAcceptable(detail: $"This resource is available only as {RankingEventFormat.MediaType}.");
         }
 
         if (!hub.TryOpen(out var queue))
         {
-            context.Response.Headers.RetryAfter = RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
-            return TypedResults.Problem(
-                detail: "This instance holds its maximum number of ranking streams. Try again later.",
-                statusCode: StatusCodes.Status503ServiceUnavailable,
-                title: "No ranking stream available",
-                type: Problems.DefaultType);
+            return Unavailable(context, "This instance holds its maximum number of ranking streams. Try again later.");
         }
 
         try
         {
-            // The queue is open before the database is read, so a publication committed in between is not missed;
-            // the comparison with what the client already has drops it if the read saw it too.
-            var latest = await dispatcher
-                .QueryAsync<GetLatestPublications, IReadOnlyList<RankingPublicationRow>>(
-                    new GetLatestPublications(GetLatestPublications.MaxTake),
-                    context.RequestAborted)
-                .ConfigureAwait(false);
-            DateOnly? lastSeen = context.Request.Headers.TryGetValue(LastEventIdHeader, out var header) &&
-                                 header.Count == 1 &&
-                                 RankingEventFormat.TryParseLastEventId(header[0], out var parsed)
-                ? parsed
-                : null;
+            var settings = options.Value;
+            using var expiry = new CancellationTokenSource(
+                RankingEventFormat.Lifetime(settings.MaxLifetime, Random.Shared.NextDouble()),
+                clock);
+            using var stream = CancellationTokenSource.CreateLinkedTokenSource(
+                context.RequestAborted,
+                lifetime.ApplicationStopping,
+                expiry.Token);
 
-            await WriteStreamAsync(
-                    context,
-                    queue,
-                    RankingEventFormat.Replay(latest, lastSeen),
-                    latest.Count > 0 ? latest[0].AsOf : null,
-                    options.Value,
-                    clock,
-                    lifetime.ApplicationStopping)
+            // The queue is open before the publications are read, so one that arrives in between is not missed; the
+            // comparison with what the client already has drops it if the read saw it too. The read is from memory:
+            // a stream never holds a database connection.
+            IReadOnlyList<RankingPublicationRow> recent;
+            try
+            {
+                recent = await hub.ReadRecentAsync(stream.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stream.Token.IsCancellationRequested)
+            {
+                return context.RequestAborted.IsCancellationRequested
+                    ? Results.Empty
+                    : Unavailable(context, "The ranking publications are not loaded yet. Try again later.");
+            }
+
+            await WriteStreamAsync(context, queue, recent, ReadLastEventId(context.Request), settings, clock, stream.Token)
                 .ConfigureAwait(false);
             return Results.Empty;
         }
@@ -138,39 +138,58 @@ public static class RankingEventEndpoints
         }
     }
 
+    private static ProblemHttpResult Unavailable(HttpContext context, string detail)
+    {
+        context.Response.Headers.RetryAfter = RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        return TypedResults.Problem(
+            detail: detail,
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            title: "No ranking stream available",
+            type: Problems.DefaultType);
+    }
+
+    private static DateOnly? ReadLastEventId(HttpRequest request) =>
+        request.Headers.TryGetValue(LastEventIdHeader, out var header) &&
+        header.Count == 1 &&
+        RankingEventFormat.TryParseLastEventId(header[0], out var parsed)
+            ? parsed
+            : null;
+
     private static async Task WriteStreamAsync(
         HttpContext context,
         ChannelReader<RankingPublicationRow> queue,
-        IReadOnlyList<RankingPublicationRow> replay,
-        DateOnly? known,
+        IReadOnlyList<RankingPublicationRow> recent,
+        DateOnly? lastSeen,
         RepositoryLiveOptions options,
         TimeProvider clock,
-        CancellationToken stopping)
+        CancellationToken token)
     {
-        using var expiry = new CancellationTokenSource(options.MaxLifetime, clock);
-        using var stream = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, expiry.Token);
-        var token = stream.Token;
-
         var response = context.Response;
         response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = RankingEventFormat.MediaType;
         response.Headers.CacheControl = "no-store";
         context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
 
+        var known = recent.Count > 0 ? recent[0].AsOf : (DateOnly?)null;
+        var replay = RankingEventFormat.Replay(recent, lastSeen);
         using var heartbeat = new PeriodicTimer(options.HeartbeatInterval, clock);
         try
         {
-            await response.WriteAsync(RankingEventFormat.Retry, token).ConfigureAwait(false);
+            // With a replay the last replayed event carries the newest ID; announcing it first would let a client
+            // that drops mid-replay skip the rest.
+            await response.WriteAsync(RankingEventFormat.Opening(replay.Count == 0 ? known : null), token)
+                .ConfigureAwait(false);
             foreach (var publication in replay)
             {
                 await WriteEventAsync(response, publication, token).ConfigureAwait(false);
             }
 
             await response.Body.FlushAsync(token).ConfigureAwait(false);
-
             await ForwardAsync(response, queue, heartbeat, known, token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (Exception exception) when (
+            exception is OperationCanceledException or IOException &&
+            (token.IsCancellationRequested || context.RequestAborted.IsCancellationRequested))
         {
             // The client left, the lifetime ran out or the host is stopping: the stream simply completes.
         }
@@ -237,34 +256,23 @@ public static class RankingEventEndpoints
         RepositoriesTelemetry.LiveEventsSent.Add(1);
     }
 
-    /// <summary>Whether the Accept header allows <c>text/event-stream</c>; false when it cannot be parsed.</summary>
-    private static bool TryReadAccept(StringValues accept, out bool acceptsEventStream)
-    {
-        acceptsEventStream = true;
-        if (StringValues.IsNullOrEmpty(accept))
-        {
-            return true;
-        }
-
-        if (!MediaTypeHeaderValue.TryParseStrictList(accept, out var ranges))
-        {
-            return false;
-        }
-
-        // The most specific range that covers the media type decides, as in HTTP content negotiation.
-        var match = ranges.Where(EventStream.IsSubsetOf)
-            .OrderBy(static range => range.MatchesAllTypes)
-            .ThenBy(static range => range.MatchesAllSubTypes)
-            .FirstOrDefault();
-        acceptsEventStream = match is not null && (match.Quality ?? 1) > 0;
-        return true;
-    }
-
     private static Task DescribeOperationAsync(
         OpenApiOperation operation,
         Microsoft.AspNetCore.OpenApi.OpenApiOperationTransformerContext context,
         CancellationToken cancellationToken)
     {
+        operation.Parameters ??= [];
+        operation.Parameters.Add(new OpenApiParameter
+        {
+            Name = LastEventIdHeader,
+            In = ParameterLocation.Header,
+            Required = false,
+            Description =
+                "The ID of the last event the client received, which an EventSource sends on reconnect. The " +
+                "publications after it are replayed, at most the last 7; a value that is not a date is ignored.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "date" },
+        });
+
         if (operation.Responses is null)
         {
             return Task.CompletedTask;
@@ -284,7 +292,7 @@ public static class RankingEventEndpoints
         if (operation.Responses.TryGetValue("503", out var unavailableResponse) &&
             unavailableResponse is OpenApiResponse unavailable)
         {
-            unavailable.Description = "Every ranking stream of this instance is taken.";
+            unavailable.Description = "No stream is available: every slot of this instance is taken, or it has not read the publications yet.";
             unavailable.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
             unavailable.Headers["Retry-After"] = new OpenApiHeader
             {

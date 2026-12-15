@@ -24,8 +24,29 @@ public static class RankingEventFormat
 
     private const string DateFormat = "yyyy-MM-dd";
 
-    public static string Retry { get; } =
-        string.Create(CultureInfo.InvariantCulture, $"retry: {RetryMilliseconds}\n\n");
+    /// <summary>The largest share by which a stream's lifetime is shortened, so streams do not all end together.</summary>
+    public const double LifetimeJitter = 0.1;
+
+    /// <summary>
+    /// The frame a stream opens with: the reconnection delay and, when given, the ID of the newest publication the
+    /// client is now up to date with. An ID without data sets the client's last event ID without firing an event,
+    /// so even a client that never received an event reconnects with <c>Last-Event-ID</c>.
+    /// </summary>
+    public static string Opening(DateOnly? lastEventId) =>
+        lastEventId is { } id
+            ? string.Create(CultureInfo.InvariantCulture, $"retry: {RetryMilliseconds}\nid: {EventId(id)}\n\n")
+            : string.Create(CultureInfo.InvariantCulture, $"retry: {RetryMilliseconds}\n\n");
+
+    /// <summary>
+    /// The lifetime of one stream: <paramref name="maxLifetime"/> shortened by up to <see cref="LifetimeJitter"/>,
+    /// as <paramref name="sample"/> (from 0 inclusive to 1 exclusive) goes from 0 to 1.
+    /// </summary>
+    public static TimeSpan Lifetime(TimeSpan maxLifetime, double sample)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(sample, 0d);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(sample, 1d);
+        return maxLifetime - (maxLifetime * (LifetimeJitter * sample));
+    }
 
     public static string EventId(DateOnly asOf) => asOf.ToString(DateFormat, CultureInfo.InvariantCulture);
 

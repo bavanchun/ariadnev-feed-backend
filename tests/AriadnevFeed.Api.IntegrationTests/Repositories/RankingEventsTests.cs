@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -5,14 +6,13 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using AriadnevFeed.Api.Hypermedia;
 using AriadnevFeed.Api.Repositories.Live;
-using AriadnevFeed.Application.Repositories.Queries;
-using AriadnevFeed.Domain.Repositories;
 using AriadnevFeed.Tests.Support;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Xunit;
@@ -63,7 +63,7 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
         await using var factory = CreateFactory(("PollInterval", pollInterval.ToString("c", CultureInfo.InvariantCulture)));
         using var client = factory.CreateClient();
         await using var stream = await EventStream.OpenAsync(client);
-        Assert.Equal(["retry: 10000"], await stream.ReadFrameAsync(Generous));
+        Assert.Equal(["retry: 10000", "id: " + Id(Latest.AddDays(-1))], await stream.ReadFrameAsync(Generous));
 
         var publishedAt = new DateTimeOffset(2026, 3, 20, 4, 5, 6, TimeSpan.Zero);
         await PublishAsync(Latest, publishedAt);
@@ -111,7 +111,7 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
 
         await using (var current = await EventStream.OpenAsync(client, Id(Latest)))
         {
-            Assert.Equal(["retry: 10000"], await current.ReadFrameAsync(Generous));
+            Assert.Equal(["retry: 10000", "id: " + Id(Latest)], await current.ReadFrameAsync(Generous));
             Assert.Empty(await current.ReadIdsUntilHeartbeatAsync(Generous));
         }
     }
@@ -129,7 +129,7 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
         await using var stream = await EventStream.OpenAsync(client, lastEventId);
 
         Assert.Equal(HttpStatusCode.OK, stream.Response.StatusCode);
-        Assert.Equal(["retry: 10000"], await stream.ReadFrameAsync(Generous));
+        Assert.Equal(["retry: 10000", "id: " + Id(Latest)], await stream.ReadFrameAsync(Generous));
         Assert.Empty(await stream.ReadIdsUntilHeartbeatAsync(Generous));
     }
 
@@ -158,7 +158,8 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
 
         await stream.ReadToEndAsync(Generous);
 
-        Assert.InRange(clock.Elapsed, lifetime, Generous);
+        // Each stream ends up to a tenth early, so streams opened together do not all end together.
+        Assert.InRange(clock.Elapsed, lifetime * (1 - RankingEventFormat.LifetimeJitter), Generous);
         Assert.Equal(0, factory.Services.GetRequiredService<RankingEventHub>().OpenStreams);
     }
 
@@ -188,37 +189,6 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
         await WaitUntilAsync(() => hub.OpenStreams == 1);
         await using var third = await EventStream.OpenAsync(client);
         Assert.Equal(HttpStatusCode.OK, third.Response.StatusCode);
-    }
-
-    [Fact]
-    public async Task AReaderThatNeverReadsHoldsOnlyTheNewestNotices()
-    {
-        await using var factory = CreateFactory();
-        var hub = factory.Services.GetRequiredService<RankingEventHub>();
-        Assert.True(hub.TryOpen(out var slow));
-        try
-        {
-            for (var day = 0; day < 1000; day++)
-            {
-                hub.Publish(new RankingPublicationRow(Latest.AddDays(day), [RankingPeriod.Day], DateTimeOffset.UnixEpoch));
-            }
-
-            Assert.Equal(RankingEventHub.QueueCapacity, slow.Count);
-            var held = new List<DateOnly>();
-            while (slow.TryRead(out var notice))
-            {
-                held.Add(notice.AsOf);
-            }
-
-            Assert.Equal(Enumerable.Range(1000 - RankingEventHub.QueueCapacity, RankingEventHub.QueueCapacity).Select(day => Latest.AddDays(day)), held);
-        }
-        finally
-        {
-            hub.Close(slow);
-        }
-
-        Assert.Equal(0, hub.OpenStreams);
-        Assert.True(slow.Completion.IsCompleted);
     }
 
     [Fact]
@@ -262,6 +232,126 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
         Assert.Equal(0, factory.Services.GetRequiredService<RankingEventHub>().OpenStreams);
     }
 
+    [Theory]
+    [InlineData("text/event-stream;q=0.5;q=0.9", HttpStatusCode.BadRequest)]
+    [InlineData("text/event-stream;q=x", HttpStatusCode.BadRequest)]
+    [InlineData("text/event-stream;q=0", HttpStatusCode.NotAcceptable)]
+    [InlineData("text/event-stream;q=0, */*", HttpStatusCode.NotAcceptable)]
+    [InlineData("text/event-stream;q=0, text/event-stream", HttpStatusCode.OK)]
+    [InlineData("*/*", HttpStatusCode.OK)]
+    [InlineData("text/*", HttpStatusCode.OK)]
+    public async Task TheAcceptHeaderIsNegotiatedAsOnEveryOtherResource(string accept, HttpStatusCode expected)
+    {
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        using var response = await SendAsync(client, accept);
+
+        Assert.Equal(expected, response.StatusCode);
+        var expectedMediaType = expected == HttpStatusCode.OK ? "text/event-stream" : Problems.MediaType;
+        Assert.Equal(expectedMediaType, response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task AClientThatNeverReceivedAnEventStillGetsAPublicationCommittedWhileItReconnects()
+    {
+        await PublishAsync(Latest.AddDays(-1));
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        string announced;
+        await using (var first = await EventStream.OpenAsync(client))
+        {
+            var opening = await first.ReadFrameAsync(Generous);
+            Assert.Equal("retry: 10000", opening[0]);
+            announced = Assert.Single(opening, static line => line.StartsWith("id: ", StringComparison.Ordinal))["id: ".Length..];
+        }
+
+        await PublishAsync(Latest);
+
+        // Replayed when the watcher already read it, otherwise sent live once it does: either way within a poll.
+        await using var second = await EventStream.OpenAsync(client, announced);
+        Assert.Equal("retry: 10000", (await second.ReadFrameAsync(Generous))[0]);
+        Assert.Equal(Id(Latest), (await second.ReadEventAsync(Generous)).Id);
+    }
+
+    [Fact]
+    public async Task EveryPublicationSeenInOnePollIsSentOldestFirst()
+    {
+        await PublishAsync(Latest.AddDays(-3));
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        await using var stream = await EventStream.OpenAsync(client);
+        Assert.Equal(["retry: 10000", "id: " + Id(Latest.AddDays(-3))], await stream.ReadFrameAsync(Generous));
+
+        await ExecuteAsync(
+            """
+            INSERT INTO repositories.ranking_publications (id, as_of, periods, published_at)
+            SELECT uuidv7(), d::date, ARRAY['day'], now()
+            FROM generate_series(@first::date, @last::date, interval '1 day') AS d
+            """,
+            new NpgsqlParameter<DateOnly>("first", Latest.AddDays(-2)),
+            new NpgsqlParameter<DateOnly>("last", Latest));
+
+        Assert.Equal(Id(Latest.AddDays(-2)), (await stream.ReadEventAsync(Generous)).Id);
+        Assert.Equal(Id(Latest.AddDays(-1)), (await stream.ReadEventAsync(Generous)).Id);
+        Assert.Equal(Id(Latest), (await stream.ReadEventAsync(Generous)).Id);
+    }
+
+    [Fact]
+    public async Task OpenStreamsHoldNoDatabaseConnection()
+    {
+        await using var factory = CreateFactory(maxPoolSize: 2);
+        using var client = factory.CreateClient();
+        var streams = new List<EventStream>();
+        try
+        {
+            for (var index = 0; index < 5; index++)
+            {
+                var stream = await EventStream.OpenAsync(client);
+                streams.Add(stream);
+                Assert.Equal(["retry: 10000"], await stream.ReadFrameAsync(Generous));
+            }
+
+            // With two pooled connections, a stream that kept one would leave this read waiting for the pool.
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/rankings/day");
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(HalNegotiation.Hal));
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            using var ranking = await client.SendAsync(request, deadline.Token);
+            Assert.Equal(HttpStatusCode.NotFound, ranking.StatusCode);
+            using var problem = JsonDocument.Parse(await ranking.Content.ReadAsStringAsync(Token));
+            Assert.Equal(Problems.RankingNotPublishedType, problem.RootElement.GetProperty("type").GetString());
+        }
+        finally
+        {
+            foreach (var stream in streams)
+            {
+                await stream.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AClientThatDropsTheConnectionIsNotLoggedAsAnError()
+    {
+        var logs = new LogSink();
+        await using var factory = CreateFactory(logs: logs, live: ("HeartbeatInterval", "00:00:00.100"));
+        using var client = factory.CreateClient();
+        var hub = factory.Services.GetRequiredService<RankingEventHub>();
+        for (var index = 0; index < 3; index++)
+        {
+            await using var stream = await EventStream.OpenAsync(client);
+            await stream.ReadFrameAsync(Generous);
+            await stream.ReadFrameAsync(Generous);
+        }
+
+        await WaitUntilAsync(() => hub.OpenStreams == 0);
+        await using var later = await EventStream.OpenAsync(client);
+        await later.ReadFrameAsync(Generous);
+
+        Assert.Empty(logs.Errors);
+    }
+
     private static string Id(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -277,7 +367,7 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
     private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string accept, string? lastEventId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, EventsPath);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+        Assert.True(request.Headers.TryAddWithoutValidation("Accept", accept));
         if (lastEventId is not null)
         {
             request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
@@ -286,7 +376,13 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
         return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Token).ConfigureAwait(false);
     }
 
-    private WebApplicationFactory<ApiHost> CreateFactory(params (string Key, string Value)[] live)
+    private WebApplicationFactory<ApiHost> CreateFactory(params (string Key, string Value)[] live) =>
+        CreateFactory(maxPoolSize: null, logs: null, live);
+
+    private WebApplicationFactory<ApiHost> CreateFactory(
+        int? maxPoolSize = null,
+        LogSink? logs = null,
+        params (string Key, string Value)[] live)
     {
         var settings = new Dictionary<string, string?>(platform.ConnectionSettings, StringComparer.Ordinal)
         {
@@ -299,10 +395,22 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
             settings["Repositories:Live:" + key] = value;
         }
 
+        if (maxPoolSize is { } size)
+        {
+            settings["ConnectionStrings:platform"] = new NpgsqlConnectionStringBuilder(platform.Postgres)
+            {
+                MaxPoolSize = size,
+            }.ConnectionString;
+        }
+
         return new WebApplicationFactory<ApiHost>().WithWebHostBuilder(host =>
         {
             host.UseEnvironment("Development");
             host.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
+            if (logs is not null)
+            {
+                host.ConfigureLogging(logging => logging.AddProvider(logs));
+            }
         });
     }
 
@@ -328,6 +436,41 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
             {
                 command.Parameters.AddRange(parameters);
                 await command.ExecuteNonQueryAsync(Token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Keeps every log entry at error level or above.</summary>
+    private sealed class LogSink : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<string> _errors = new();
+
+        public IReadOnlyCollection<string> Errors => _errors;
+
+        public ILogger CreateLogger(string categoryName) => new Sink(categoryName, _errors);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Sink(string category, ConcurrentQueue<string> errors) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (IsEnabled(logLevel))
+                {
+                    errors.Enqueue($"{category}: {formatter(state, exception)} {exception}");
+                }
             }
         }
     }

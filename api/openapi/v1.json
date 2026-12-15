@@ -732,8 +732,19 @@
           "RankingEventEndpoints"
         ],
         "summary": "Stream ranking publications",
-        "description": "Notifies the client each time new rankings are published, about once a day. A server-sent events stream. It opens with `retry: 10000`. Each event is `id: <asOf>`, `event: rankings-published` and one `data:` line of JSON: `{\"asOf\":\"YYYY-MM-DD\",\"periods\":[\"day\",\"week\",\"month\"],\"publishedAt\":\"<RFC 3339 time>\"}`. An event is a notice only; refetch the rankings it names. A `: keep-alive` comment is sent every 20 seconds, and the stream completes after 15 minutes. Reconnect with `Last-Event-ID` set to the last event ID to receive the publications missed since, at most the last 7; an ID that is not a date is ignored.",
+        "description": "Notifies the client each time new rankings are published, about once a day. A server-sent events stream. It opens with `retry: 10000`. Each event is `id: <asOf>`, `event: rankings-published` and one `data:` line of JSON: `{\"asOf\":\"YYYY-MM-DD\",\"periods\":[\"day\",\"week\",\"month\"],\"publishedAt\":\"<RFC 3339 time>\"}`. An event is a notice only; refetch the rankings it names. A `: keep-alive` comment is sent every 20 seconds, and the stream completes after 13.5 to 15 minutes, a random share shorter so streams do not all end together. When it replays nothing, the opening frame also carries `id:` with the newest publication date, so a client that never received an event still reconnects with `Last-Event-ID`. Reconnect with `Last-Event-ID` set to the last event ID to receive the publications missed since, at most the last 7; an ID that is not a date is ignored.",
         "operationId": "getRankingEvents",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "The ID of the last event the client received, which an EventSource sends on reconnect. The publications after it are replayed, at most the last 7; a value that is not a date is ignored.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
         "responses": {
           "429": {
             "description": "Too Many Requests",
@@ -767,7 +778,7 @@
             }
           },
           "200": {
-            "description": "A server-sent events stream. It opens with `retry: 10000`. Each event is `id: <asOf>`, `event: rankings-published` and one `data:` line of JSON: `{\"asOf\":\"YYYY-MM-DD\",\"periods\":[\"day\",\"week\",\"month\"],\"publishedAt\":\"<RFC 3339 time>\"}`. An event is a notice only; refetch the rankings it names. A `: keep-alive` comment is sent every 20 seconds, and the stream completes after 15 minutes. Reconnect with `Last-Event-ID` set to the last event ID to receive the publications missed since, at most the last 7; an ID that is not a date is ignored.",
+            "description": "A server-sent events stream. It opens with `retry: 10000`. Each event is `id: <asOf>`, `event: rankings-published` and one `data:` line of JSON: `{\"asOf\":\"YYYY-MM-DD\",\"periods\":[\"day\",\"week\",\"month\"],\"publishedAt\":\"<RFC 3339 time>\"}`. An event is a notice only; refetch the rankings it names. A `: keep-alive` comment is sent every 20 seconds, and the stream completes after 13.5 to 15 minutes, a random share shorter so streams do not all end together. When it replays nothing, the opening frame also carries `id:` with the newest publication date, so a client that never received an event still reconnects with `Last-Event-ID`. Reconnect with `Last-Event-ID` set to the last event ID to receive the publications missed since, at most the last 7; an ID that is not a date is ignored.",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Structured Field advertising the active rate-limit policy quota and window.",
@@ -827,7 +838,7 @@
             }
           },
           "503": {
-            "description": "Every ranking stream of this instance is taken.",
+            "description": "No stream is available: every slot of this instance is taken, or it has not read the publications yet.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before opening the stream again.",

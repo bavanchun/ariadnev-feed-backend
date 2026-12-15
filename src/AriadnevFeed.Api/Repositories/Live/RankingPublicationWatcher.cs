@@ -7,8 +7,10 @@ using Microsoft.Extensions.Options;
 namespace AriadnevFeed.Api.Repositories.Live;
 
 /// <summary>
-/// Looks for a newer ranking publication once per poll interval and hands it to the open streams. One query per
-/// instance, whatever the number of streams; a failed poll is logged and counted, and the next one runs as usual.
+/// Reads the newest ranking publications once per poll interval and gives them to the hub, which tells the open
+/// streams about each new one. One short query per instance, whatever the number of streams. The first read runs
+/// while the host starts, so streams normally find the publications already loaded. A failed poll is logged and
+/// counted, and the next one runs as usual.
 /// </summary>
 public sealed partial class RankingPublicationWatcher(
     IServiceScopeFactory scopes,
@@ -17,18 +19,21 @@ public sealed partial class RankingPublicationWatcher(
     TimeProvider clock,
     ILogger<RankingPublicationWatcher> logger) : BackgroundService
 {
-    private DateOnly? _latest;
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await PollAsync(cancellationToken).ConfigureAwait(false);
+        await base.StartAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(options.Value.PollInterval, clock);
         try
         {
-            do
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
                 await PollAsync(stoppingToken).ConfigureAwait(false);
             }
-            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -45,17 +50,10 @@ public sealed partial class RankingPublicationWatcher(
             {
                 var latest = await scope.ServiceProvider.GetRequiredService<Dispatcher>()
                     .QueryAsync<GetLatestPublications, IReadOnlyList<RankingPublicationRow>>(
-                        new GetLatestPublications(1),
+                        new GetLatestPublications(GetLatestPublications.MaxTake),
                         cancellationToken)
                     .ConfigureAwait(false);
-
-                // Streams opened before the first poll compare each notice with what they already know, so the
-                // first publication seen is handed over too; the streams drop it if it is not new to them.
-                if (latest.Count > 0 && (_latest is null || latest[0].AsOf > _latest))
-                {
-                    _latest = latest[0].AsOf;
-                    hub.Publish(latest[0]);
-                }
+                hub.Update(latest);
             }
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -65,6 +63,6 @@ public sealed partial class RankingPublicationWatcher(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Looking for a new ranking publication failed; the next poll retries")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Reading the newest ranking publications failed; the next poll retries")]
     private static partial void LogPollFailed(ILogger logger, Exception exception);
 }

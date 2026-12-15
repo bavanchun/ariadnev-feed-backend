@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using AriadnevFeed.Application.Repositories;
@@ -9,9 +8,10 @@ using Microsoft.Extensions.Options;
 namespace AriadnevFeed.Api.Repositories.Live;
 
 /// <summary>
-/// The open ranking streams of this instance. Each has a small queue that drops its oldest notice when full, so a
-/// slow reader holds at most <see cref="QueueCapacity"/> notices, and the instance holds at most the configured
-/// number of streams.
+/// The open ranking streams of this instance and the newest publications the watcher last read. A stream reads
+/// those from here, never from the database, so an open stream holds no database connection. Each stream has a
+/// small queue that drops its oldest notice when full, so a slow reader holds at most <see cref="QueueCapacity"/>
+/// notices, and the instance holds at most the configured number of streams.
 /// </summary>
 public sealed class RankingEventHub(IOptions<RepositoryLiveOptions> options)
 {
@@ -26,26 +26,40 @@ public sealed class RankingEventHub(IOptions<RepositoryLiveOptions> options)
     };
 
     private readonly int _maxConnections = options.Value.MaxConnections;
-    private readonly ConcurrentDictionary<ChannelReader<RankingPublicationRow>, Channel<RankingPublicationRow>> _streams = new();
-    private int _open;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<ChannelReader<RankingPublicationRow>, Channel<RankingPublicationRow>> _streams = [];
+    private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private IReadOnlyList<RankingPublicationRow> _recent = [];
 
-    public int OpenStreams => Volatile.Read(ref _open);
+    public int OpenStreams
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _streams.Count;
+            }
+        }
+    }
 
     /// <summary>Takes a slot and a queue for a new stream, or returns false when every slot is taken.</summary>
     public bool TryOpen([NotNullWhen(true)] out ChannelReader<RankingPublicationRow>? reader)
     {
-        if (Interlocked.Increment(ref _open) > _maxConnections)
+        lock (_gate)
         {
-            Interlocked.Decrement(ref _open);
-            RepositoriesTelemetry.LiveConnectionsRejected.Add(1);
-            reader = null;
-            return false;
+            if (_streams.Count >= _maxConnections)
+            {
+                RepositoriesTelemetry.LiveConnectionsRejected.Add(1);
+                reader = null;
+                return false;
+            }
+
+            var queue = Channel.CreateBounded<RankingPublicationRow>(QueueOptions);
+            _streams[queue.Reader] = queue;
+            reader = queue.Reader;
         }
 
-        var queue = Channel.CreateBounded<RankingPublicationRow>(QueueOptions);
-        _streams[queue.Reader] = queue;
         RepositoriesTelemetry.LiveConnections.Add(1);
-        reader = queue.Reader;
         return true;
     }
 
@@ -53,21 +67,56 @@ public sealed class RankingEventHub(IOptions<RepositoryLiveOptions> options)
     public void Close(ChannelReader<RankingPublicationRow> reader)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        if (_streams.TryRemove(reader, out var queue))
+        Channel<RankingPublicationRow>? queue;
+        lock (_gate)
         {
-            queue.Writer.TryComplete();
-            Interlocked.Decrement(ref _open);
-            RepositoriesTelemetry.LiveConnections.Add(-1);
+            if (!_streams.Remove(reader, out queue))
+            {
+                return;
+            }
+        }
+
+        queue.Writer.TryComplete();
+        RepositoriesTelemetry.LiveConnections.Add(-1);
+    }
+
+    /// <summary>
+    /// The newest publications, newest first, once the watcher has read them at least once. A stream reads them
+    /// after it opened its queue, so a publication that arrives in between is in one or the other, or both.
+    /// </summary>
+    public async Task<IReadOnlyList<RankingPublicationRow>> ReadRecentAsync(CancellationToken cancellationToken)
+    {
+        await _loaded.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        lock (_gate)
+        {
+            return _recent;
         }
     }
 
-    /// <summary>Queues the notice on every open stream without waiting for any reader.</summary>
-    public void Publish(RankingPublicationRow publication)
+    /// <summary>
+    /// Records what the watcher read, newest first. The first reading only sets what streams start from; every
+    /// later one queues, oldest first, each publication newer than the newest already known on every open stream.
+    /// </summary>
+    public void Update(IReadOnlyList<RankingPublicationRow> latest)
     {
-        ArgumentNullException.ThrowIfNull(publication);
-        foreach (var queue in _streams.Values)
+        ArgumentNullException.ThrowIfNull(latest);
+        lock (_gate)
         {
-            queue.Writer.TryWrite(publication);
+            var known = _recent.Count > 0 ? _recent[0].AsOf : (DateOnly?)null;
+            _recent = [.. latest];
+            if (!_loaded.Task.IsCompleted)
+            {
+                _loaded.SetResult();
+                return;
+            }
+
+            foreach (var publication in latest.Where(row => known is null || row.AsOf > known).OrderBy(row => row.AsOf))
+            {
+                foreach (var queue in _streams.Values)
+                {
+                    queue.Writer.TryWrite(publication);
+                }
+            }
         }
     }
 }
