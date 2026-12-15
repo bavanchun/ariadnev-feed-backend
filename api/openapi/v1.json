@@ -524,6 +524,591 @@
         }
       }
     },
+    "/v1/rankings/{period}": {
+      "get": {
+        "tags": [
+          "RankingEndpoints"
+        ],
+        "summary": "Get a ranking",
+        "description": "Returns the latest published ranking of repositories by net star gain over the period, best first. Only the first 100 places can be read, paginated with an opaque cursor. Answers 404 with the ranking-not-published problem type while the period has no publication yet.",
+        "operationId": "getRanking",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "path",
+            "description": "Length of the rolling window: one, seven or thirty UTC days.",
+            "required": true,
+            "schema": {
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque pagination cursor returned by a previous page's next link.",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of places to return (1 to 100, default 50).",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before making a subsequent request.",
+                "schema": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/prs.hal-forms+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ranking"
+                }
+              },
+              "application/hal+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ranking"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not Acceptable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repositories/{owner}/{name}": {
+      "get": {
+        "tags": [
+          "RepositoryEndpoints"
+        ],
+        "summary": "Get a repository",
+        "description": "Returns a tracked GitHub repository with its star figures, weekly place and related repositories. A former name answers with the current one in the self link.",
+        "operationId": "getRepository",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "GitHub account that owns the repository, compared without regard to case.",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name, compared without regard to case. A former name is followed.",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._-]{1,100}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before making a subsequent request.",
+                "schema": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/prs.hal-forms+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repository"
+                }
+              },
+              "application/hal+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repository"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not Acceptable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/repositories/{owner}/{name}/star-history": {
+      "get": {
+        "tags": [
+          "RepositoryEndpoints"
+        ],
+        "summary": "Get a repository's star history",
+        "description": "Returns up to 366 days of a repository's stored star counts, newest window first. Counts are daily, and Mondays only where the history is older than 13 months. Follow the previous link for older windows.",
+        "operationId": "getStarHistory",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "GitHub account that owns the repository, compared without regard to case.",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Repository name, compared without regard to case. A former name is followed.",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._-]{1,100}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor returned by a later window's previous link.",
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before making a subsequent request.",
+                "schema": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/prs.hal-forms+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarHistory"
+                }
+              },
+              "application/hal+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Not Acceptable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "description": "Strong entity tag computed from the negotiated media type and serialized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "Cache directives for the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Request headers that affect content negotiation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "Structured Field advertising the active rate-limit policy quota and window.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "Structured Field reporting remaining quota and seconds until window reset.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me": {
       "get": {
         "tags": [
@@ -930,12 +1515,495 @@
           }
         }
       },
+      "Ranking": {
+        "required": [
+          "period",
+          "asOf",
+          "windowStart",
+          "snapshotAt",
+          "publishedAt",
+          "eligibleCount",
+          "trackedCount",
+          "languages",
+          "_links",
+          "_embedded"
+        ],
+        "type": "object",
+        "properties": {
+          "period": {
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "type": "string"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date"
+          },
+          "windowStart": {
+            "type": "string",
+            "format": "date"
+          },
+          "snapshotAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "eligibleCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "trackedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RankingLanguage"
+            }
+          },
+          "_links": {
+            "$ref": "#/components/schemas/RankingLinks"
+          },
+          "_embedded": {
+            "$ref": "#/components/schemas/RankingEmbedded"
+          }
+        }
+      },
+      "RankingEmbedded": {
+        "required": [
+          "entries"
+        ],
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RankingEntry"
+            }
+          }
+        }
+      },
+      "RankingEntry": {
+        "required": [
+          "rank",
+          "previousRank",
+          "gain",
+          "growthPercent",
+          "starsStart",
+          "starsEnd",
+          "_embedded"
+        ],
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "previousRank": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "gain": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "growthPercent": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "starsStart": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "starsEnd": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "_embedded": {
+            "$ref": "#/components/schemas/RankingEntryEmbedded"
+          }
+        }
+      },
+      "RankingEntryEmbedded": {
+        "required": [
+          "repository"
+        ],
+        "type": "object",
+        "properties": {
+          "repository": {
+            "$ref": "#/components/schemas/RepositorySummary"
+          }
+        }
+      },
+      "RankingLanguage": {
+        "required": [
+          "language",
+          "gain"
+        ],
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "gain": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RankingLinks": {
+        "required": [
+          "self",
+          "repository"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "repository": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "next": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
+      "Repository": {
+        "required": [
+          "fullName",
+          "owner",
+          "name",
+          "description",
+          "language",
+          "topics",
+          "stars",
+          "gains",
+          "trend",
+          "trendEndsOn",
+          "forks",
+          "licence",
+          "homepage",
+          "trackedSince",
+          "archived",
+          "snapshotAt",
+          "updatedAt",
+          "weeklyRank",
+          "weeklyRankHistory",
+          "dailyNetChange",
+          "_links",
+          "_embedded"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "language": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stars": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "gains": {
+            "$ref": "#/components/schemas/RepositoryGains"
+          },
+          "trend": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "format": "int32"
+            }
+          },
+          "trendEndsOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "forks": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "licence": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "homepage": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "trackedSince": {
+            "type": "string",
+            "format": "date"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "snapshotAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "weeklyRank": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WeeklyRank"
+              }
+            ]
+          },
+          "weeklyRankHistory": {
+            "type": "array",
+            "items": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "format": "int32"
+            }
+          },
+          "dailyNetChange": {
+            "type": "array",
+            "items": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "format": "int32"
+            }
+          },
+          "_links": {
+            "$ref": "#/components/schemas/RepositoryLinks"
+          },
+          "_embedded": {
+            "$ref": "#/components/schemas/RepositoryEmbedded"
+          }
+        }
+      },
+      "RepositoryEmbedded": {
+        "required": [
+          "related"
+        ],
+        "type": "object",
+        "properties": {
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepositorySummary"
+            }
+          }
+        }
+      },
+      "RepositoryGains": {
+        "required": [
+          "day",
+          "week",
+          "month"
+        ],
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "week": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "month": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "RepositoryLinks": {
+        "required": [
+          "self",
+          "starHistory",
+          "rankings",
+          "original"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "starHistory": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "rankings": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "original": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
+      "RepositorySummary": {
+        "required": [
+          "fullName",
+          "owner",
+          "name",
+          "description",
+          "language",
+          "topics",
+          "stars",
+          "gains",
+          "trend",
+          "trendEndsOn",
+          "_links"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "language": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stars": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "gains": {
+            "$ref": "#/components/schemas/RepositoryGains"
+          },
+          "trend": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "format": "int32"
+            }
+          },
+          "trendEndsOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "_links": {
+            "$ref": "#/components/schemas/RepositorySummaryLinks"
+          }
+        }
+      },
+      "RepositorySummaryLinks": {
+        "required": [
+          "self",
+          "original"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "original": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
       "RootLinks": {
         "required": [
           "self",
           "feedItems",
           "me",
-          "openidConfiguration"
+          "openidConfiguration",
+          "rankings",
+          "repositories"
         ],
         "type": "object",
         "properties": {
@@ -949,6 +2017,12 @@
             "$ref": "#/components/schemas/Link"
           },
           "openidConfiguration": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "rankings": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "repositories": {
             "$ref": "#/components/schemas/Link"
           }
         }
@@ -979,6 +2053,74 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Template"
             }
+          }
+        }
+      },
+      "StarHistory": {
+        "required": [
+          "fullName",
+          "from",
+          "to",
+          "points",
+          "trackedSince",
+          "_links"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StarHistoryPoint"
+            }
+          },
+          "trackedSince": {
+            "type": "string",
+            "format": "date"
+          },
+          "_links": {
+            "$ref": "#/components/schemas/StarHistoryLinks"
+          }
+        }
+      },
+      "StarHistoryLinks": {
+        "required": [
+          "self"
+        ],
+        "type": "object",
+        "properties": {
+          "self": {
+            "$ref": "#/components/schemas/Link"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/Link"
+          }
+        }
+      },
+      "StarHistoryPoint": {
+        "required": [
+          "date",
+          "stars"
+        ],
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "stars": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -1018,6 +2160,31 @@
             "type": "boolean"
           }
         }
+      },
+      "WeeklyRank": {
+        "required": [
+          "current",
+          "previous",
+          "eligible"
+        ],
+        "type": "object",
+        "properties": {
+          "current": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "previous": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "eligible": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -1034,6 +2201,12 @@
     },
     {
       "name": "FeedItemEndpoints"
+    },
+    {
+      "name": "RankingEndpoints"
+    },
+    {
+      "name": "RepositoryEndpoints"
     },
     {
       "name": "CurrentUserEndpoint"

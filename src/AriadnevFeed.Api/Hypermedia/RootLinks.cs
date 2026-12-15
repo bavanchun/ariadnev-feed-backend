@@ -6,4 +6,6 @@ public sealed record RootLinks(
     [property: JsonRequired] Link Self,
     [property: JsonRequired] Link FeedItems,
     [property: JsonRequired] Link Me,
-    [property: JsonPropertyName("openidConfiguration"), JsonRequired] Link OpenIdConfiguration);
+    [property: JsonPropertyName("openidConfiguration"), JsonRequired] Link OpenIdConfiguration,
+    [property: JsonRequired] Link Rankings,
+    [property: JsonRequired] Link Repositories);

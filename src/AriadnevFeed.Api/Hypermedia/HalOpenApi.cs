@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using AriadnevFeed.Api.Feed;
 using AriadnevFeed.Api.Identity;
+using AriadnevFeed.Api.Repositories;
 using AriadnevFeed.Application.Feed;
+using AriadnevFeed.Application.Repositories.Queries;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
@@ -69,7 +71,41 @@ internal static class HalOpenApi
             ];
         }
 
+        // The serializer reads numbers from strings too, but these resources always write them as JSON numbers.
+        if (string.Equals(type.Namespace, typeof(Ranking).Namespace, StringComparison.Ordinal) &&
+            schema.Properties is { } numericProperties)
+        {
+            foreach (var property in numericProperties.Values.OfType<OpenApiSchema>())
+            {
+                WriteNumbersAsNumbers(property);
+                if (property.Items is OpenApiSchema items)
+                {
+                    WriteNumbersAsNumbers(items);
+                }
+            }
+        }
+
+        if (type == typeof(Ranking) &&
+            schema.Properties is { } rankingProperties &&
+            rankingProperties.TryGetValue("period", out var periodProperty) &&
+            periodProperty is OpenApiSchema periodSchema)
+        {
+            periodSchema.Type = JsonSchemaType.String;
+            periodSchema.Enum = [.. RankingEndpoints.PeriodKeys.Select(key => (JsonNode)JsonValue.Create(key))];
+        }
+
         return Task.CompletedTask;
+    }
+
+    private static void WriteNumbersAsNumbers(OpenApiSchema schema)
+    {
+        if (schema.Type is { } schemaType &&
+            (schemaType.HasFlag(JsonSchemaType.Integer) || schemaType.HasFlag(JsonSchemaType.Number)) &&
+            schemaType.HasFlag(JsonSchemaType.String))
+        {
+            schema.Type = schemaType & ~JsonSchemaType.String;
+            schema.Pattern = null;
+        }
     }
 
     private static Task TransformDocumentAsync(
@@ -92,13 +128,22 @@ internal static class HalOpenApi
             Description = "OpenID Connect bearer token issued by the AriadnevFeed identity provider.",
         };
 
-        if (document.Components.Schemas is { } schemas &&
-            schemas.TryGetValue(nameof(FeedItemCollectionLinks), out var collectionLinksSchema) &&
-            collectionLinksSchema is OpenApiSchema linksObject &&
-            linksObject.Properties is { } linksProperties &&
-            linksProperties.ContainsKey("next"))
+        // An optional link is left out of the response rather than written as null.
+        foreach (var (schemaName, relation) in new[]
         {
-            linksProperties["next"] = new OpenApiSchemaReference(nameof(Link), document);
+            (nameof(FeedItemCollectionLinks), "next"),
+            (nameof(RankingLinks), "next"),
+            (nameof(StarHistoryLinks), "previous"),
+        })
+        {
+            if (document.Components.Schemas is { } schemas &&
+                schemas.TryGetValue(schemaName, out var linksSchema) &&
+                linksSchema is OpenApiSchema linksObject &&
+                linksObject.Properties is { } linksProperties &&
+                linksProperties.ContainsKey(relation))
+            {
+                linksProperties[relation] = new OpenApiSchemaReference(nameof(Link), document);
+            }
         }
 
         return Task.CompletedTask;
@@ -121,6 +166,17 @@ internal static class HalOpenApi
         else if (string.Equals(operation.OperationId, FeedItemEndpoints.GetRouteName, StringComparison.Ordinal))
         {
             ConfigureGetFeedItemParameters(operation);
+            ConfigureCacheableResponses(operation);
+        }
+        else if (string.Equals(operation.OperationId, RankingEndpoints.RouteName, StringComparison.Ordinal))
+        {
+            ConfigureRankingParameters(operation);
+            ConfigureCacheableResponses(operation);
+        }
+        else if (string.Equals(operation.OperationId, RepositoryEndpoints.RouteName, StringComparison.Ordinal) ||
+                 string.Equals(operation.OperationId, RepositoryEndpoints.StarHistoryRouteName, StringComparison.Ordinal))
+        {
+            ConfigureRepositoryParameters(operation);
             ConfigureCacheableResponses(operation);
         }
         else if (string.Equals(operation.OperationId, CurrentUserEndpoint.RouteName, StringComparison.Ordinal))
@@ -279,6 +335,79 @@ internal static class HalOpenApi
                     Maximum = ListFeedItems.MaxLimit.ToString(CultureInfo.InvariantCulture),
                     Default = JsonValue.Create(ListFeedItems.DefaultLimit),
                 };
+            }
+        }
+    }
+
+    private static void ConfigureRankingParameters(OpenApiOperation operation)
+    {
+        if (operation.Parameters is null)
+        {
+            return;
+        }
+
+        foreach (var parameter in operation.Parameters.OfType<OpenApiParameter>())
+        {
+            if (string.Equals(parameter.Name, "period", StringComparison.Ordinal))
+            {
+                parameter.Description = "Length of the rolling window: one, seven or thirty UTC days.";
+                parameter.Schema = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.String,
+                    Enum = [.. RankingEndpoints.PeriodKeys.Select(key => (JsonNode)JsonValue.Create(key))],
+                };
+            }
+            else if (string.Equals(parameter.Name, "cursor", StringComparison.Ordinal))
+            {
+                parameter.Description = "Opaque pagination cursor returned by a previous page's next link.";
+                parameter.Schema = new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = RepositoryCursors.MaxLength };
+            }
+            else if (string.Equals(parameter.Name, "limit", StringComparison.Ordinal))
+            {
+                parameter.Description = "Maximum number of places to return (1 to 100, default 50).";
+                parameter.Schema = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.Integer,
+                    Format = "int32",
+                    Minimum = GetRanking.MinLimit.ToString(CultureInfo.InvariantCulture),
+                    Maximum = GetRanking.MaxLimit.ToString(CultureInfo.InvariantCulture),
+                    Default = JsonValue.Create(GetRanking.DefaultLimit),
+                };
+            }
+        }
+    }
+
+    private static void ConfigureRepositoryParameters(OpenApiOperation operation)
+    {
+        if (operation.Parameters is null)
+        {
+            return;
+        }
+
+        foreach (var parameter in operation.Parameters.OfType<OpenApiParameter>())
+        {
+            if (string.Equals(parameter.Name, "owner", StringComparison.Ordinal))
+            {
+                parameter.Description = "GitHub account that owns the repository, compared without regard to case.";
+                parameter.Schema = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.String,
+                    Pattern = "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$",
+                };
+            }
+            else if (string.Equals(parameter.Name, "name", StringComparison.Ordinal))
+            {
+                parameter.Description = "Repository name, compared without regard to case. A former name is followed.";
+                parameter.Schema = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.String,
+                    Pattern = "^[A-Za-z0-9._-]{1,100}$",
+                };
+            }
+            else if (string.Equals(parameter.Name, "cursor", StringComparison.Ordinal))
+            {
+                parameter.Description = "Opaque cursor returned by a later window's previous link.";
+                parameter.Schema = new OpenApiSchema { Type = JsonSchemaType.String, MaxLength = RepositoryCursors.MaxLength };
             }
         }
     }
