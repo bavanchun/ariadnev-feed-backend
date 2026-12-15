@@ -332,6 +332,59 @@ public sealed class RankingEventsTests(PlatformContainers platform) : IClassFixt
     }
 
     [Fact]
+    public async Task WhileThePublicationsCannotBeReadAStreamAnswersServiceUnavailableWithinOnePoll()
+    {
+        var pollInterval = TimeSpan.FromSeconds(1);
+        await PublishAsync(Latest);
+
+        // Hiding the table makes every read fail, the one during start-up included, while the rest of the API starts.
+        await ExecuteAsync("ALTER TABLE repositories.ranking_publications RENAME TO ranking_publications_hidden");
+        WebApplicationFactory<ApiHost>? factory = null;
+        try
+        {
+            factory = CreateFactory(("PollInterval", pollInterval.ToString("c", CultureInfo.InvariantCulture)));
+            using var client = factory.CreateClient();
+            var hub = factory.Services.GetRequiredService<RankingEventHub>();
+
+            var clock = Stopwatch.StartNew();
+            using (var refused = await SendAsync(client, "text/event-stream"))
+            {
+                clock.Stop();
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+                Assert.Equal(TimeSpan.FromSeconds(30), refused.Headers.RetryAfter?.Delta);
+                Assert.Equal(Problems.MediaType, refused.Content.Headers.ContentType?.MediaType);
+                using var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Token));
+                Assert.Equal(503, problem.RootElement.GetProperty("status").GetInt32());
+            }
+
+            Assert.InRange(clock.Elapsed, pollInterval, pollInterval + TimeSpan.FromSeconds(5));
+            Assert.Equal(0, hub.OpenStreams);
+
+            // Once a poll succeeds, streams open as usual.
+            await ExecuteAsync("ALTER TABLE repositories.ranking_publications_hidden RENAME TO ranking_publications");
+            await WaitUntilAsync(() => hub.ReadRecentAsync(CancellationToken.None).IsCompletedSuccessfully);
+            await using var stream = await EventStream.OpenAsync(client);
+            Assert.Equal(["retry: 10000", "id: " + Id(Latest)], await stream.ReadFrameAsync(Generous));
+        }
+        finally
+        {
+            await ExecuteAsync(
+                """
+                DO $$
+                BEGIN
+                    IF to_regclass('repositories.ranking_publications_hidden') IS NOT NULL THEN
+                        ALTER TABLE repositories.ranking_publications_hidden RENAME TO ranking_publications;
+                    END IF;
+                END $$
+                """);
+            if (factory is not null)
+            {
+                await factory.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
     public async Task AClientThatDropsTheConnectionIsNotLoggedAsAnError()
     {
         var logs = new LogSink();

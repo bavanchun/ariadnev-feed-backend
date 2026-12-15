@@ -54,10 +54,28 @@ public sealed class RankingEventFormatTests
     [InlineData(0.999999, 810.0001)]
     public void AStreamLifetimeIsShortenedByAtMostATenth(double sample, double expectedSeconds)
     {
-        var lifetime = RankingEventFormat.Lifetime(TimeSpan.FromMinutes(15), sample);
+        var lifetime = RankingEventFormat.Lifetime(TimeSpan.FromMinutes(15), sample, TimeSpan.FromSeconds(20));
 
         Assert.Equal(expectedSeconds, lifetime.TotalSeconds, precision: 3);
         Assert.InRange(lifetime, TimeSpan.FromMinutes(13.5), TimeSpan.FromMinutes(15));
+    }
+
+    [Theory]
+    [InlineData(0d, 1000)]
+    [InlineData(0.999999, 960)]
+    public void AJitteredLifetimeNeverFallsBelowOneHeartbeat(double sample, int expectedMilliseconds)
+    {
+        var lifetime = RankingEventFormat.Lifetime(TimeSpan.FromSeconds(1), sample, TimeSpan.FromMilliseconds(960));
+
+        Assert.Equal(expectedMilliseconds, lifetime.TotalMilliseconds, precision: 0);
+    }
+
+    [Fact]
+    public void AHeartbeatLongerThanTheLifetimeLeavesTheLifetimeUnjittered()
+    {
+        Assert.Equal(
+            TimeSpan.FromSeconds(1),
+            RankingEventFormat.Lifetime(TimeSpan.FromSeconds(1), 0.5, TimeSpan.FromSeconds(5)));
     }
 
     [Theory]
@@ -65,7 +83,7 @@ public sealed class RankingEventFormatTests
     [InlineData(1d)]
     public void ALifetimeSampleOutsideTheUnitIntervalIsRefused(double sample)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => RankingEventFormat.Lifetime(TimeSpan.FromMinutes(15), sample));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RankingEventFormat.Lifetime(TimeSpan.FromMinutes(15), sample, TimeSpan.FromSeconds(20)));
     }
 
     [Theory]

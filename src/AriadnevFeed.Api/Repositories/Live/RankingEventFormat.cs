@@ -39,13 +39,16 @@ public static class RankingEventFormat
 
     /// <summary>
     /// The lifetime of one stream: <paramref name="maxLifetime"/> shortened by up to <see cref="LifetimeJitter"/>,
-    /// as <paramref name="sample"/> (from 0 inclusive to 1 exclusive) goes from 0 to 1.
+    /// as <paramref name="sample"/> (from 0 inclusive to 1 exclusive) goes from 0 to 1, but never shorter than
+    /// <paramref name="minimum"/> (one heartbeat interval) unless the maximum itself is.
     /// </summary>
-    public static TimeSpan Lifetime(TimeSpan maxLifetime, double sample)
+    public static TimeSpan Lifetime(TimeSpan maxLifetime, double sample, TimeSpan minimum)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(sample, 0d);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(sample, 1d);
-        return maxLifetime - (maxLifetime * (LifetimeJitter * sample));
+        var jittered = maxLifetime - (maxLifetime * (LifetimeJitter * sample));
+        var floor = minimum < maxLifetime ? minimum : maxLifetime;
+        return jittered > floor ? jittered : floor;
     }
 
     public static string EventId(DateOnly asOf) => asOf.ToString(DateFormat, CultureInfo.InvariantCulture);

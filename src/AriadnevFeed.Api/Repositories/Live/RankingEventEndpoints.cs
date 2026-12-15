@@ -28,6 +28,9 @@ public static class RankingEventEndpoints
 
     private const string LastEventIdHeader = "Last-Event-ID";
 
+    /// <summary>The longest a new stream waits for the first read of the publications before it answers 503.</summary>
+    private static readonly TimeSpan MaxSnapshotWait = TimeSpan.FromSeconds(10);
+
     private const string FormatDescription =
         "A server-sent events stream. It opens with `retry: 10000`. Each event is `id: <asOf>`, " +
         "`event: rankings-published` and one `data:` line of JSON: " +
@@ -106,7 +109,7 @@ public static class RankingEventEndpoints
         {
             var settings = options.Value;
             using var expiry = new CancellationTokenSource(
-                RankingEventFormat.Lifetime(settings.MaxLifetime, Random.Shared.NextDouble()),
+                RankingEventFormat.Lifetime(settings.MaxLifetime, Random.Shared.NextDouble(), settings.HeartbeatInterval),
                 clock);
             using var stream = CancellationTokenSource.CreateLinkedTokenSource(
                 context.RequestAborted,
@@ -116,12 +119,18 @@ public static class RankingEventEndpoints
             // The queue is open before the publications are read, so one that arrives in between is not missed; the
             // comparison with what the client already has drops it if the read saw it too. The read is from memory:
             // a stream never holds a database connection.
+            // They are normally read while the host starts. If that read failed, a stream waits at most one poll
+            // (and never more than ten seconds) for the next, then answers at once rather than staying silent.
+            using var snapshotDeadline = new CancellationTokenSource(
+                settings.PollInterval < MaxSnapshotWait ? settings.PollInterval : MaxSnapshotWait,
+                clock);
+            using var snapshotWait = CancellationTokenSource.CreateLinkedTokenSource(stream.Token, snapshotDeadline.Token);
             IReadOnlyList<RankingPublicationRow> recent;
             try
             {
-                recent = await hub.ReadRecentAsync(stream.Token).ConfigureAwait(false);
+                recent = await hub.ReadRecentAsync(snapshotWait.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (stream.Token.IsCancellationRequested)
+            catch (OperationCanceledException) when (snapshotWait.Token.IsCancellationRequested)
             {
                 return context.RequestAborted.IsCancellationRequested
                     ? Results.Empty
