@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.0
+
+
+### Features
+
+- Serve rankings, repositories and star history over the API (#86)
+
+- Stream ranking publications over server-sent events (#87)
+
 ## v0.5.0
 
 
