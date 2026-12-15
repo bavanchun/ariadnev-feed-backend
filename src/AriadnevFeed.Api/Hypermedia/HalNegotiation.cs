@@ -72,7 +72,8 @@ public static class HalNegotiation
         response.Headers.Append(HeaderNames.Vary, headerName);
     }
 
-    private static bool TryParseAcceptHeader(StringValues rawAccept, out List<MediaTypeHeaderValue> accepted)
+    /// <summary>Parses an Accept header into media ranges; false when any range or its quality is malformed.</summary>
+    internal static bool TryParseAcceptHeader(StringValues rawAccept, out List<MediaTypeHeaderValue> accepted)
     {
         accepted = [];
         if (StringValues.IsNullOrEmpty(rawAccept))
@@ -170,7 +171,8 @@ public static class HalNegotiation
         return qualityParameterCount == 0 || (qualityParameterCount == 1 && mediaType.Quality.HasValue);
     }
 
-    private static double Quality(List<MediaTypeHeaderValue> accepted, MediaTypeHeaderValue candidate)
+    /// <summary>The quality the most specific matching range gives <paramref name="candidate"/>; 1 when none is listed.</summary>
+    internal static double Quality(List<MediaTypeHeaderValue> accepted, MediaTypeHeaderValue candidate)
     {
         if (accepted.Count == 0)
         {

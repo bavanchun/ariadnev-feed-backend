@@ -1,6 +1,7 @@
 using System.Net;
 using AriadnevFeed.Application;
 using AriadnevFeed.Application.Repositories;
+using AriadnevFeed.Application.Repositories.Queries;
 using AriadnevFeed.Infrastructure.Outbound;
 using AriadnevFeed.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -16,6 +17,26 @@ public static class RepositoriesServices
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddModuleDbContext<RepositoriesDbContext>();
+        services.AddScoped<IRepositoryReader, RepositoryReader>();
+        services.AddQuery<GetRanking, RankingResult, GetRankingHandler>();
+        services.AddQuery<GetRepository, RepositoryView?, GetRepositoryHandler>();
+        services.AddQuery<GetStarHistory, StarHistoryResult, GetStarHistoryHandler>();
+        services.AddQuery<GetLatestPublications, IReadOnlyList<RankingPublicationRow>, GetLatestPublicationsHandler>();
+        return services;
+    }
+
+    /// <summary>The settings of the ranking event stream, for the API host.</summary>
+    public static IServiceCollection AddRepositoriesLiveOptions(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<RepositoryLiveOptions>()
+            .Bind(configuration.GetSection(RepositoryLiveOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<RepositoryLiveOptions>, RepositoryLiveOptionsValidator>();
         return services;
     }
 

@@ -72,5 +72,19 @@ public sealed class RepositoryFullNameTests
     {
         Assert.False(RepositoryFullName.TryCreate(null, "repo", out _));
         Assert.False(RepositoryFullName.TryCreate("owner", null, out _));
+        Assert.False(RepositoryFullName.IsValidOwner(null));
+        Assert.False(RepositoryFullName.IsValidName(null));
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidNames))]
+    public void EachPartIsCheckedOnItsOwnSoTheFaultyOneCanBeNamed(string owner, string name)
+    {
+        var ownerValid = RepositoryFullName.IsValidOwner(owner);
+        var nameValid = RepositoryFullName.IsValidName(name);
+
+        Assert.False(ownerValid && nameValid);
+        Assert.Equal(RepositoryFullName.TryCreate(owner, "repo", out _), ownerValid);
+        Assert.Equal(RepositoryFullName.TryCreate("owner", name, out _), nameValid);
     }
 }

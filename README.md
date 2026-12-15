@@ -160,6 +160,7 @@ Attribution is provided by the source name and the link to the original article 
   - `ariadnevfeed.repositories.candidates` (counter, tags `source` = `search`/`archive`, `outcome` = `admitted`/`resumed`/`displaced`/`skipped`, and `reason` when skipped).
   - `ariadnevfeed.repositories.tracked` (gauge, tag `state`), `ariadnevfeed.repositories.snapshots_written` (counter), `ariadnevfeed.repositories.sweep_coverage` (gauge, 0 to 1), `ariadnevfeed.repositories.sweep_duration` (histogram, seconds) and `ariadnevfeed.repositories.partition_failures` (counter).
   - `ariadnevfeed.repositories.rankings_published` and `ariadnevfeed.repositories.ranking_eligible` (counter and gauge, tag `period` = `day`/`week`/`month`), `ariadnevfeed.repositories.last_publication_age` (gauge, seconds since the latest ranking was published) and `ariadnevfeed.repositories.rankings_late` (counter).
+- **Ranking stream metrics** (same meter, API host): `ariadnevfeed.repositories.live.connections` (up-down counter, open streams), `ariadnevfeed.repositories.live.connections_rejected` (counter, streams refused at the cap), `ariadnevfeed.repositories.live.events_sent` (counter, replayed events included) and `ariadnevfeed.repositories.live.watch_failures` (counter, failed polls for a new publication).
 
 ## GitHub API access
 
@@ -268,20 +269,28 @@ All public REST endpoints live under `/v1`, honour `Accept` content negotiation 
 
 | Route | Auth | Description |
 |---|---|---|
-| `GET /v1` | none | Root resource advertising `_links.self`, templated `_links.feedItems`, `_links.me`, and `_links.openidConfiguration`. |
+| `GET /v1` | none | Root resource advertising `_links.self`, templated `_links.feedItems`, `_links.me`, `_links.openidConfiguration`, templated `_links.rankings` and `_links.repositories`, and `_links.liveUpdates` (`type: text/event-stream`). |
 | `GET /v1/feed/items` | none | Paginated feed item collection (`cursor`, `limit` 1–50, default 20) ordered newest first by `listedAt` then `id`, with `_embedded.items` and optional `_links.next`. |
 | `GET /v1/feed/items/{id}` | none | Feed item detail with `_embedded.source` (`_links.site` to the source site) and `_links.original` (`text/html`) to the publisher article. |
+| `GET /v1/rankings/{period}` | none | Latest published ranking for `day`, `week` or `month` by net star gain (`cursor`, `limit` 1–100, default 50; only the first 100 places can be read), with `languages`, `_embedded.entries` (each with `_embedded.repository`) and optional `_links.next`. Answers `404` with problem type `https://feed.ariadnev.com/problems/ranking-not-published` until the period is first published. |
+| `GET /v1/rankings/events` | none | Server-sent events (`text/event-stream`, `Cache-Control: no-store`) announcing each ranking publication: `retry: 10000` first, then events with `id` = as-of date, `event: rankings-published` and JSON `data` (`asOf`, `periods`, `publishedAt`). When nothing is replayed, the opening frame also carries `id:` with the newest publication date, so a client that never received an event still reconnects with `Last-Event-ID`. A `: keep-alive` comment every 20 seconds, and the stream completes after 15 minutes less a random share of up to a tenth (never less than one heartbeat interval), so streams opened together do not end together. `Last-Event-ID` replays the publications missed since, at most the last 7; a value that is not a date is ignored. Streams read the newest publications from memory and hold no database connection. `Accept` must allow `text/event-stream` (else `406`). Each instance holds at most 1,000 streams and answers `503` with `Retry-After: 30` beyond that. It also answers `503` with `Retry-After: 30` when it cannot read the publications: a new stream waits at most one poll interval (never more than 10 seconds) for them. Each instance reads the newest publications once at start and every 15 seconds after. `Repositories:Live` sets `PollInterval`, `HeartbeatInterval` (at most 100 s), `MaxLifetime` and `MaxConnections`. |
+| `GET /v1/repositories/{owner}/{name}` | none | A tracked repository with its gains, 90-day `trend`, `weeklyRank`, 30-day `weeklyRankHistory` and `dailyNetChange`, and up to four `_embedded.related` repositories. A former name answers with the current name in `_links.self`; an unknown, gone or excluded repository answers `404`, and a malformed owner or name `400`, reported under `errors.owner` or `errors.name`. |
+| `GET /v1/repositories/{owner}/{name}/star-history` | none | Up to 366 days of stored star counts, newest window first (`cursor`), with optional `_links.previous` to the older window. |
 | `GET /v1/me` | `Bearer` token (`api` scope) | Authenticated current user profile (`id`, `displayName`, `githubLogin`, `avatarUrl`, `roles`, `_links.self`). `roles` lists the names of the roles the account holds in ordinal order and is empty for a member without one; nothing in production assigns a role yet. |
 
 ```bash
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1'
 curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/feed/items?limit=5'
 curl --fail -H 'Accept: application/hal+json' 'http://localhost:18081/v1/feed/items/<item-id>'
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/rankings/week?limit=100'
+curl --fail -H 'Accept: application/prs.hal-forms+json' 'http://localhost:18081/v1/repositories/<owner>/<name>'
+curl --fail -N -H 'Accept: text/event-stream' 'http://localhost:18081/v1/rankings/events'
 curl --fail -H 'Accept: application/prs.hal-forms+json' -H "Authorization: Bearer $ACCESS_TOKEN" 'http://localhost:18081/v1/me'
 ```
 
 - **Pagination**: `cursor` is opaque (maximum 200 characters); clients follow `_links.next.href` until it is absent on the last page. Cursors remain valid while new items arrive at the head of the feed.
-- **Caching**: `GET /v1`, `GET /v1/feed/items`, and `GET /v1/feed/items/{id}` send `Cache-Control: public, max-age=60` with a strong `ETag` and return `304 Not Modified` when `If-None-Match` matches. `GET /v1/me` sends `Cache-Control: private, no-store`, `Vary: Authorization, Accept`, and no `ETag`.
+- **Pagination of rankings and star history**: a ranking cursor keeps every page of a walk on the same published run; a star-history cursor names the end of the next older window. A cursor that is well formed but names a ranking run that is no longer published, a place past the hundredth, or a star-history window outside the repository's stored history answers `400`.
+- **Caching**: `GET /v1`, `GET /v1/feed/items`, and `GET /v1/feed/items/{id}` send `Cache-Control: public, max-age=60` with a strong `ETag` and return `304 Not Modified` when `If-None-Match` matches. Rankings and repositories send `max-age=300` and star history `max-age=3600`, with the same `ETag` handling. `GET /v1/me` sends `Cache-Control: private, no-store`, `Vary: Authorization, Accept`, and no `ETag`.
 
 ## Dependency licences
 
